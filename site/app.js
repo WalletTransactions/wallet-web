@@ -5336,7 +5336,10 @@
           '<div>' + escapeHtml(row.account_name) + '</div>' +
           '<div class="reports-bar"><div class="reports-bar-fill" style="width:' +
           escapeHtml(String(barWidth)) + '%"></div></div>' +
-          '</div></div>';
+          '</div>' +
+          (row.account_uuid ? '<button type="button" class="link-btn struct-pace" data-pace-cat="' + escapeHtml(row.account_uuid) +
+            '" title="Темп месяца по этой категории">Темп →</button>' : '') +
+          '</div>';
         var cmpCells = showCmp
           ? '<td>' + pctText(row.pct_before) + '</td><td>' + ppDeltaHtml(row.pp_delta) + '</td>'
           : '';
@@ -5738,9 +5741,11 @@
     return el;
   }
 
-  function w1ShowHint(text, ev) {
+  // html — необязательная готовая разметка (уже экранированная): подсказка «Темпа
+  // месяца» строится как на «Обзоре» — заголовок и строки со значками линий.
+  function w1ShowHint(text, ev, html) {
     var el = w1Hint();
-    el.textContent = text;
+    if (html) el.innerHTML = html; else el.textContent = text;
     el.hidden = false;
     var x = ev.clientX + 14;
     var y = ev.clientY + 14;
@@ -5860,7 +5865,7 @@
       root.addEventListener('mousemove', function (ev) {
         var el = ev.target.closest ? ev.target.closest('[data-hint]') : null;
         if (el && root.contains(el)) w1ShowHint(el.getAttribute('data-hint'), ev);
-        else w1HideHint();
+        else if (!(ev.target.closest && ev.target.closest('#pace-svg'))) w1HideHint(); // график «Темпа» ведёт свою подсказку сам
       });
       root.addEventListener('mouseleave', w1HideHint);
       root.addEventListener('click', function (ev) {
@@ -6309,13 +6314,40 @@
 
   function w1DaysInMonth(m) { return new Date(Date.UTC(m.y, m.m + 1, 0)).getUTCDate(); }
 
+  // Выбранная категория «Темпа месяца» (uuid; '' — все расходы). Входит в hash (#…pace?…&cat=).
+  var paceCat = '';
+  var paceKeepCat = false; // переход со «Структуры расходов»: switchReportsView не сбрасывает категорию
+  var paceData = null;
+
+  // Категории окна для списка: те, на которые были расходы, плюс выбранная
+  // (она может быть из «Структуры» за период длиннее окна «Темпа»).
+  function w1PaceCategories(data) {
+    var seen = {};
+    var list = [];
+    data.items.forEach(function (it) {
+      var u = it.row.category_uuid;
+      if (u && !seen[u]) { seen[u] = true; list.push({ uuid: u, name: it.row.category_name || '—' }); }
+    });
+    if (paceCat && !seen[paceCat]) {
+      var nm = '';
+      if (lastStructureData) {
+        lastStructureData.categories.forEach(function (c) { if (c.account_uuid === paceCat) nm = c.account_name; });
+      }
+      list.push({ uuid: paceCat, name: nm || 'Категория' });
+    }
+    list.sort(function (a, b) { return a.name.localeCompare(b.name, 'ru'); });
+    return list;
+  }
+
   function w1PaceModel(data, period) {
+    var cats = w1PaceCategories(data);
+    var items = paceCat ? data.items.filter(function (it) { return it.row.category_uuid === paceCat; }) : data.items;
     var months = data.months;
     var sel = months[months.length - 1];
     var N = w1DaysInMonth(sel);
     var daily = {};
     months.forEach(function (m) { daily[m.key] = {}; });
-    data.items.forEach(function (it) {
+    items.forEach(function (it) {
       var d = daily[it.day.slice(0, 7)];
       if (!d) return;
       var n = parseInt(it.day.slice(8, 10), 10);
@@ -6336,11 +6368,12 @@
     }
     var cumSel = cumulative(sel).arr;
     var hist = [];
+    var histTotal = 0; // сумма полных прошлых месяцев с расходами — для «В среднем за месяц»
     months.slice(0, months.length - 1).forEach(function (m) {
       var c = cumulative(m);
       var full = 0;
       Object.keys(daily[m.key]).forEach(function (k) { full += daily[m.key][k]; });
-      if (full > 0) hist.push(c.arr);
+      if (full > 0) { hist.push(c.arr); histTotal += full; }
     });
     var baseline = null;
     if (hist.length >= PACE_MIN_HISTORY) {
@@ -6356,6 +6389,7 @@
     return {
       sel: sel, N: N, state: state, cmpDay: cmpDay, cumSel: cumSel, hist: hist, baseline: baseline,
       spent: spent, usual: usual, forecast: forecast, missing: data.missing,
+      cats: cats, avg: hist.length ? histTotal / hist.length : null,
       hasAny: cumSel[N] > 0 || hist.length > 0,
     };
   }
@@ -6405,7 +6439,7 @@
     }
     var xl = '';
     for (var d = 1; d <= N; d++) {
-      if (d === 1 || d === N || d % 5 === 0) {
+      if (d === 1 || d === N || (d % 5 === 0 && N - d >= 2)) { // «30» рядом с «31» слипаются
         xl += '<text x="' + w1R1(w1PaceX(d, N)) + '" y="' + (paceH - 8) + '" text-anchor="middle" class="pace-axis">' + d + '</text>';
       }
     }
@@ -6433,6 +6467,10 @@
       tiles += kpiTileHtml('Отличие', chip || '—', '', 'от обычного');
       if (m.forecast !== null) tiles += kpiTileHtml('К концу месяца', w1Money(m.forecast), '', 'прогноз');
     }
+    // По категории — сколько в среднем уходит за месяц (среднее по прошлым месяцам с расходами).
+    if (paceCat && m.avg !== null) {
+      tiles += kpiTileHtml('В среднем за месяц', w1Money(m.avg), '', 'по ' + m.hist.length + ' ' + pluralRu(m.hist.length, ['прошлому месяцу', 'прошлым месяцам', 'прошлым месяцам']));
+    }
     return '<div class="kpi-grid pace-kpis">' + tiles + '</div>';
   }
 
@@ -6441,6 +6479,23 @@
     if (d <= m.cmpDay) parts.push('потрачено ' + w1MoneyPlain(m.cumSel[d]));
     if (m.baseline) parts.push('обычно ' + w1MoneyPlain(m.baseline[d]));
     return d + ' ' + RU_MONTH_GEN[m.sel.m] + ': ' + parts.join(', ');
+  }
+
+  // Та же раскладка, что у подсказки «Обзора»: заголовок дня и строки
+  // «значок линии — подпись — сумма». Строка «потрачено» — только до дня сравнения.
+  function w1PaceHintHtml(m, d) {
+    function row(keyCls, label, v) {
+      return '<div class="month-chart-tooltip-row"><span><i class="pace-key ' + keyCls + '"></i>' + label + '</span><b>' +
+        escapeHtml(w1MoneyPlain(v)) + '</b></div>';
+    }
+    var rows = '';
+    if (d <= m.cmpDay) rows += row('pace-key-cur', 'потрачено', m.cumSel[d]);
+    if (m.baseline) rows += row('pace-key-usual', 'обычно', m.baseline[d]);
+    if (m.forecast !== null && d >= m.cmpDay) {
+      var f = m.spent + (m.forecast - m.spent) * (m.N > m.cmpDay ? (d - m.cmpDay) / (m.N - m.cmpDay) : 0);
+      if (d > m.cmpDay) rows += row('pace-key-forecast', 'прогноз', f);
+    }
+    return '<div class="month-chart-tooltip-title">' + d + ' ' + RU_MONTH_GEN[m.sel.m] + '</div>' + rows;
   }
 
   function w1WirePace(m) {
@@ -6458,7 +6513,7 @@
       cursor.setAttribute('x1', x);
       cursor.setAttribute('x2', x);
       cursor.setAttribute('visibility', 'visible');
-      w1ShowHint(w1PaceHintText(m, d), ev);
+      w1ShowHint(w1PaceHintText(m, d), ev, w1PaceHintHtml(m, d));
     }
     svg.addEventListener('pointermove', move);
     svg.addEventListener('pointerdown', move); // касание на телефоне
@@ -6472,14 +6527,21 @@
     var el = document.getElementById('pace-body');
     if (!el || !paceModel) return;
     var m = paceModel;
-    var caption = '<div class="pace-month">Месяц: ' + RU_MONTH_FULL[m.sel.m] + ' ' + m.sel.y + '</div>';
+    var catOpts = '<option value="">Все категории</option>' + m.cats.map(function (c) {
+      return '<option value="' + escapeHtml(c.uuid) + '"' + (c.uuid === paceCat ? ' selected' : '') + '>' + escapeHtml(c.name) + '</option>';
+    }).join('');
+    var toolbar = '<div class="pace-toolbar"><label for="pace-cat">Категория</label>' +
+      '<select id="pace-cat">' + catOpts + '</select></div>';
+    var caption = toolbar + '<div class="pace-month">Месяц: ' + RU_MONTH_FULL[m.sel.m] + ' ' + m.sel.y + '</div>';
     if (m.state === 'future') {
       el.innerHTML = caption + '<p class="wallet-empty">Этот месяц ещё не начался.</p>';
+      w1WirePaceCat();
       return;
     }
     if (!m.hasAny) {
-      el.innerHTML = caption + '<p class="wallet-empty">Нет расходов в этом месяце.</p>' +
+      el.innerHTML = caption + '<p class="wallet-empty">' + (paceCat ? 'Нет расходов по этой категории.' : 'Нет расходов в этом месяце.') + '</p>' +
         w1Missing(m.missing, '~ у части операций не нашёлся курс — суммы занижены');
+      w1WirePaceCat();
       return;
     }
     paceW = isMobileLayout() ? 380 : 900;
@@ -6493,6 +6555,24 @@
       (m.baseline ? '' : '<div class="treemap-note">Мало истории для обычного темпа: нужно хотя бы два прошлых месяца с расходами.</div>') +
       w1Missing(m.missing, '~ у части операций не нашёлся курс — суммы занижены');
     w1WirePace(m);
+    w1WirePaceCat();
+  }
+
+  function w1WirePaceCat() {
+    var sel = document.getElementById('pace-cat');
+    if (!sel) return;
+    sel.addEventListener('change', function () {
+      paceCat = sel.value;
+      replaceReportsUrlState('pace'); // категория в адресе: F5 и «Назад» её помнят
+      paceApplyCat();
+    });
+  }
+
+  // Пересобрать модель под текущую категорию без нового запроса.
+  function paceApplyCat() {
+    if (!paceData) return;
+    paceModel = w1PaceModel(paceData, w1Period());
+    renderPace();
   }
 
   function refreshPace() {
@@ -6504,6 +6584,7 @@
     w1LoadPaceExpenses(p)
       .then(function (data) {
         if (token !== w1Tokens.pace || !data) return;
+        paceData = data;
         paceModel = w1PaceModel(data, p);
         renderPace();
       })
@@ -12716,6 +12797,7 @@
       periodTo: document.getElementById('period-to').value,
       eqCurrency: document.getElementById('eq-currency').value,
       cmpMode: document.getElementById('structure-cmp-mode').value,
+      paceCat: paceCat,
       // Экран проверки импорта — подсостояние вкладки "ИИ" (#/reports/ai/import/<id>).
       aiImport: view === 'ai' && stDetail ? stDetail.id : '',
     };
@@ -12750,7 +12832,8 @@
     var query = 'from=' + encodeURIComponent(state.periodFrom) +
       '&to=' + encodeURIComponent(state.periodTo) +
       '&eq=' + encodeURIComponent(state.eqCurrency) +
-      '&cmp=' + encodeURIComponent(state.cmpMode);
+      '&cmp=' + encodeURIComponent(state.cmpMode) +
+      (state.view === 'pace' && state.paceCat ? '&cat=' + encodeURIComponent(state.paceCat) : '');
     var tail = state.view === 'ai' && state.aiImport ? '/import/' + encodeURIComponent(state.aiImport) : '';
     return '#/reports/' + state.view + tail + '?' + query;
   }
@@ -12774,6 +12857,7 @@
       periodTo: params.to,
       eqCurrency: params.eq || eqCurrencyPlaceholder(),
       cmpMode: params.cmp || 'none',
+      paceCat: m[1] === 'pace' ? params.cat || '' : '',
       aiImport: m[1] === 'ai' && m[2] ? m[2] : '',
     };
   }
@@ -12809,6 +12893,7 @@
     document.getElementById('period-to').value = state.periodTo;
     document.getElementById('eq-currency').value = state.eqCurrency;
     document.getElementById('structure-cmp-mode').value = state.cmpMode;
+    paceCat = state.paceCat || '';
     // Пикер валюты не читает #eq-currency сам по себе (это просто hidden
     // input, см. renderReports) — кнопку/список надо перерисовать явно,
     // иначе они молча продолжат показывать валюту, которая была ДО «Назад».
@@ -12900,6 +12985,12 @@
     if (reportsView === 'ai' && view !== 'ai' && aiPhase === 'parsing') {
       aiCancelParsing();
       renderAiRoot();
+    }
+    // Обычный заход на «Темп месяца» (меню, вкладка) — все расходы; категория
+    // остаётся только при переходе со «Структуры расходов» и при восстановлении по адресу.
+    if (view === 'pace' && reportsView !== 'pace' && !isApplyingHistoryState && !paceKeepCat && paceCat) {
+      paceCat = '';
+      paceApplyCat();
     }
     var enteringAi = view === 'ai' && reportsView !== 'ai';
     // Модальное окно валюты в скрытой вкладке оставило бы страницу инертной
@@ -13568,6 +13659,16 @@
     document.getElementById('overview-struct-link').addEventListener('click', function () {
       pushReportsHistory();
       switchReportsView('struct');
+    });
+    document.getElementById('structure-result').addEventListener('click', function (ev) {
+      var b = ev.target.closest ? ev.target.closest('[data-pace-cat]') : null;
+      if (!b) return;
+      pushReportsHistory();
+      paceCat = b.getAttribute('data-pace-cat');
+      paceKeepCat = true;
+      paceApplyCat();
+      switchReportsView('pace');
+      paceKeepCat = false;
     });
     document.getElementById('overview-all-changes').addEventListener('click', function () {
       pushReportsHistory();

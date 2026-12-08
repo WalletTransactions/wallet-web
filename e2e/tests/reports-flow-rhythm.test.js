@@ -486,8 +486,66 @@ test('темп: подсказка по дню содержит «потраче
   await bodyText(page, 'pace-body');
   const box = await page.locator('#pace-svg').boundingBox();
   await page.mouse.move(box.x + box.width * 0.2, box.y + box.height / 2);
+  await page.mouse.move(box.x + box.width * 0.22, box.y + box.height / 2); // второй mousemove: раньше он прятал подсказку
+  assert.ok(await page.locator('#w1-hint').isVisible(), 'подсказка видна, а не только лежит в DOM');
   const hint = norm(await page.locator('#w1-hint').innerText());
-  assert.match(hint, /^\d+ сентября: потрачено .*, обычно /);
+  assert.match(hint, /^\d+ сентября\s*потрачено[\s\S]*обычно/); // заголовок дня и строки со значками, как на «Обзоре»
+  assert.equal(await page.locator('#w1-hint .month-chart-tooltip-row .pace-key').count(), 2);
   assert.match(norm(await page.locator('#pace-body').textContent()), /Потрачено[\s\S]*25 000/); // без 99 000 ноги перевода
+  await page.close();
+});
+
+// --- «Темп месяца» по категории --------------------------------------------
+
+function paceCatOps() {
+  const other = [op('2026-06-07', 9000, cat(2), 'Кафе'), op('2026-07-07', 9000, cat(2), 'Кафе'),
+    op('2026-08-07', 9000, cat(2), 'Кафе'), op('2026-09-04', 3000, cat(2), 'Кафе')];
+  return [].concat(monthOps('2026-06', 20000, 40000), monthOps('2026-07', 20000, 40000), monthOps('2026-08', 20000, 40000),
+    [op('2026-09-03', 25000, cat(1), 'Продукты')], other);
+}
+
+test('темп по категории: «Темп →» на «Структуре расходов», среднее за месяц и прогноз только по ней', async (t) => {
+  if (skipReason) return t.skip(skipReason);
+  const structure = structureReport([
+    { account_uuid: cat(1), account_name: 'Продукты', amount_eq: '25000' },
+    { account_uuid: cat(2), account_name: 'Кафе', amount_eq: '3000' },
+  ]);
+  const { page } = await open('struct', '2026-09-01', '2026-09-30', { ops: paceCatOps(), structure, now: '2026-09-10T12:00:00' });
+  await page.waitForSelector('.struct-pace');
+  await page.locator('.struct-pace[data-pace-cat="' + cat(1) + '"]').click();
+  assert.strictEqual(await title(page), 'Темп месяца');
+  const text = await bodyText(page, 'pace-body');
+  assert.strictEqual(await page.locator('#pace-cat').inputValue(), cat(1));
+  assert.match(text, /Потрачено[\s\S]*25 000/); // без 3 000 «Кафе»
+  assert.match(text, /В среднем за месяц[\s\S]*60 000/);
+  assert.match(text, /по 3 прошлым месяцам/);
+  assert.match(text, /К концу месяца[\s\S]*65 000/); // 25 000 + (60 000 − 20 000)
+  assert.match(page.url(), new RegExp('cat=' + cat(1)));
+  // «← Назад» возвращает на «Структуру расходов».
+  await page.locator('#reports-back-btn').click();
+  assert.strictEqual(await title(page), 'Структура расходов');
+  await page.close();
+});
+
+test('темп по категории: обычный заход — все категории; выбор в списке и F5 сохраняют категорию', async (t) => {
+  if (skipReason) return t.skip(skipReason);
+  const { page } = await open('pace', '2026-09-01', '2026-09-30', { ops: paceCatOps(), now: '2026-09-10T12:00:00' });
+  let text = await bodyText(page, 'pace-body');
+  assert.strictEqual(await page.locator('#pace-cat').inputValue(), '');
+  assert.match(text, /Потрачено[\s\S]*28 000/); // 25 000 + 3 000
+  assert.doesNotMatch(text, /В среднем за месяц/);
+  await page.locator('#pace-cat').selectOption(cat(2));
+  text = await bodyText(page, 'pace-body');
+  assert.match(text, /Потрачено[\s\S]*3 000/);
+  assert.match(text, /В среднем за месяц[\s\S]*9 000/);
+  assert.match(page.url(), new RegExp('cat=' + cat(2)));
+  await page.reload();
+  await bodyText(page, 'pace-body');
+  assert.strictEqual(await page.locator('#pace-cat').inputValue(), cat(2));
+  // Заход через меню сбрасывает категорию.
+  await page.locator('.nav-item[data-view="over"]').click();
+  await page.locator('.nav-item[data-view="pace"]').click();
+  await bodyText(page, 'pace-body');
+  assert.strictEqual(await page.locator('#pace-cat').inputValue(), '');
   await page.close();
 });
