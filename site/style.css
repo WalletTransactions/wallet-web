@@ -1895,6 +1895,7 @@ body.chat-available #version-badge { right: 88px; }
   font-size: 12px; color: var(--ink); box-shadow: 0 4px 14px rgba(0, 0, 0, .14);
 }
 .w1-click { cursor: pointer; }
+.w1-hint .month-chart-tooltip-row .pace-key { width: 14px; }
 
 /* Поток денег */
 .flow-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 8px; font-size: 13px; color: var(--ink4); }
@@ -1973,6 +1974,9 @@ body.chat-available #version-badge { right: 88px; }
 }
 
 /* Темп месяца */
+.pace-toolbar { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; font-size: 13px; color: var(--ink4); }
+.pace-toolbar select { max-width: 60%; }
+.struct-pace { margin-left: auto; white-space: nowrap; padding-left: 8px; }
 .pace-month { font-size: 13px; color: var(--ink4); margin-bottom: 10px; }
 .pace-kpis { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
 .pace-chart { width: 100%; }
