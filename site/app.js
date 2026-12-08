@@ -4161,6 +4161,7 @@
 
     // "Что изменилось" в принципе не из чего строить без периода сравнения —
     // не шлём запрос вовсе, а не отдаём его серверу отвечать 400.
+    document.getElementById('overview-all-changes').hidden = !cmpRange; // «Все изменения →» — только при сравнении
     if (!cmpRange) {
       movesEl.innerHTML =
         '<p class="wallet-empty">Выберите период сравнения выше, чтобы увидеть, что изменилось сильнее всего.</p>';
@@ -4178,6 +4179,14 @@
     refreshDynamics();
     refreshOperations();
     refreshCategories();
+    refreshFlow();
+    refreshTop();
+    refreshCalendar();
+    refreshPace();
+    refreshHeat();
+    refreshRhythm();
+    refreshChange();
+    refreshCheck();
     refreshWalletBalances();
     refreshCapital();
   }
@@ -5642,6 +5651,1538 @@
       })
       .catch(function (err) {
         chartEl.innerHTML = reportsErrorHtml('Не удалось загрузить категории во времени: ' + err.message);
+      });
+  }
+
+  // ======================================================================
+  // Новые отчёты, волна 1 (change reports-flow-and-rhythm): «Поток денег»
+  // (flow), «Крупнейшие траты» (top), «Календарь трат» (cal), «Темп месяца»
+  // (pace). Серверных правок нет: flow читает /income + /expense-structure
+  // (сервер сам гасит ноги переводов и переоценку), остальные три — плоский
+  // /operations, как «Динамика»/«Категории во времени».
+  // ======================================================================
+
+  var W1_TRANSFER_SYSTEM_KIND = 1; // accounts.system_kind категории Transfer (ноги кросс-валютного перевода)
+  var w1Tokens = { flow: 0, top: 0, cal: 0, pace: 0 }; // отбрасывает ответ, пришедший после более нового refresh*
+  var topLimit = 20; // «Показать» у «Крупнейших трат» — переживает перезагрузку, пока открыты «Отчёты» (renderReports не сбрасывает)
+
+  function w1Utc(s) {
+    var p = s.split('-');
+    return Date.UTC(parseInt(p[0], 10), parseInt(p[1], 10) - 1, parseInt(p[2], 10));
+  }
+
+  // Работа с датами — строками YYYY-MM-DD и UTC-арифметикой: день операции
+  // читается из date.slice(0, 10) без часового пояса (как bucketStart), а
+  // локальный Date тут сдвигал бы дни около перевода часов.
+  function w1AddDays(s, n) {
+    var d = new Date(w1Utc(s) + n * 86400000);
+    return d.getUTCFullYear() + '-' + pad2(d.getUTCMonth() + 1) + '-' + pad2(d.getUTCDate());
+  }
+
+  function w1DaysBetween(a, b) { return Math.round((w1Utc(b) - w1Utc(a)) / 86400000); }
+
+  function w1Dow(s) { return (new Date(w1Utc(s)).getUTCDay() + 6) % 7; } // 0 — понедельник
+
+  function w1Today() { return isoDate(new Date()); }
+
+  function w1DateRu(s) { return s.slice(8, 10) + '.' + s.slice(5, 7) + '.' + s.slice(0, 4); }
+
+  function w1DateLong(s) {
+    return parseInt(s.slice(8, 10), 10) + ' ' + RU_MONTH_GEN[parseInt(s.slice(5, 7), 10) - 1] + ' ' + s.slice(0, 4);
+  }
+
+  // Суммы новых отчётов — целыми (как в спеках: «12 000 ₽»), копейки только у
+  // мелких (< 100) значений, где округление исказило бы сумму.
+  function w1NumStr(n) { return Math.abs(n) < 100 ? n.toFixed(2) : String(Math.round(n)); }
+
+  function w1Money(n) { return fmtEq(w1NumStr(n)); }
+
+  // То же простым текстом — для data-hint (подсказка рисуется через textContent).
+  function w1MoneyPlain(n) { return groupThousands(w1NumStr(n)) + ' ' + eqCurrencySymbol(); }
+
+  function w1Truncate(s, max) { return s.length > max ? s.slice(0, max - 1) + '…' : s; }
+
+  function w1Pct(part, total) { return total > 0 ? Math.round((part / total) * 100) : 0; }
+
+  function w1Period() {
+    return {
+      from: document.getElementById('period-from').value,
+      to: document.getElementById('period-to').value,
+      eq: eqCurrencyValue(),
+    };
+  }
+
+  function w1SetBody(id, html) {
+    var el = document.getElementById(id);
+    if (el) el.innerHTML = html;
+  }
+
+  // Пороговое значение по ближайшему рангу (p ∈ (0, 1]) в уже отсортированном по возрастанию массиве.
+  function w1Quantile(sortedAsc, p) {
+    if (!sortedAsc.length) return 0;
+    return sortedAsc[Math.max(0, Math.ceil(p * sortedAsc.length) - 1)];
+  }
+
+  // Подсказка под курсором — один плавающий узел на все новые разделы; текст
+  // лежит в data-hint (обычный текст, строки через \n), узел рисует его
+  // textContent-ом с white-space: pre-line, поэтому экранировать нечего.
+  function w1Hint() {
+    var el = document.getElementById('w1-hint');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'w1-hint';
+      el.className = 'w1-hint';
+      el.hidden = true;
+      document.body.appendChild(el);
+    }
+    return el;
+  }
+
+  function w1ShowHint(text, ev) {
+    var el = w1Hint();
+    el.textContent = text;
+    el.hidden = false;
+    var x = ev.clientX + 14;
+    var y = ev.clientY + 14;
+    var w = el.offsetWidth;
+    var h = el.offsetHeight;
+    if (x + w > window.innerWidth - 8) x = Math.max(8, ev.clientX - w - 14);
+    if (y + h > window.innerHeight - 8) y = Math.max(8, ev.clientY - h - 14);
+    el.style.left = x + 'px';
+    el.style.top = y + 'px';
+  }
+
+  function w1HideHint() {
+    var el = document.getElementById('w1-hint');
+    if (el) el.hidden = true;
+  }
+
+  // Множество uuid категорий Transfer (system_kind = 1) из GET /api/reports/accounts
+  // (тот же кэшируемый запрос, что у ИИ-формы и бота). Ошибка запроса НЕ
+  // глотается: раздел покажет свою ошибку загрузки, а не посчитает с ногами
+  // перевода (спека: «Что считается тратой»).
+  function w1LoadTransferSet() {
+    return fetchReport('accounts', {}).then(function (data) {
+      if (!data) return null;
+      var set = {};
+      (data.accounts || []).forEach(function (a) {
+        if (a.kind === 'category' && a.system_kind === W1_TRANSFER_SYSTEM_KIND) set[a.uuid] = true;
+      });
+      return set;
+    });
+  }
+
+  // Операции расхода без ног перевода: kind = 'expense', категория не из
+  // transferSet. Строки без курса (amount_eq пуст/NaN) не считаются нулём, а
+  // идут в missing — под отчётом сноска. day — YYYY-MM-DD операции.
+  function w1ExpenseItems(rows, transferSet) {
+    var items = [];
+    var missing = 0;
+    rows.forEach(function (r) {
+      if (r.kind !== 'expense') return;
+      if (r.category_uuid && transferSet[r.category_uuid]) return;
+      var eq = parseFloat(r.amount_eq);
+      if (isNaN(eq)) { missing++; return; }
+      items.push({ day: r.date.slice(0, 10), eq: eq, row: r });
+    });
+    return { items: items, missing: missing };
+  }
+
+  // Окно операций «Календаря»/«Крупнейших»: то же, что у «Динамики» и
+  // «Категорий во времени» (период + предыдущий период той же длины) — запрос
+  // уже идёт ради соседних экранов, склеивается через reportsInFlight, а нужный
+  // период отрезается в браузере.
+  function w1LoadPeriodExpenses(period) {
+    var win = reportsWindowWithComparison(period.from, period.to);
+    return Promise.all([
+      fetchAllOperations({
+        from: win.prevFrom + 'T00:00:00', to: win.curTo + 'T23:59:59', eq_currency: period.eq,
+      }),
+      w1LoadTransferSet(),
+    ]).then(function (res) {
+      if (!res[0] || !res[1]) return null; // 401 — renderLogin() уже вызван
+      var all = w1ExpenseItems(res[0].operations, res[1]);
+      var items = all.items.filter(function (it) { return it.day >= period.from && it.day <= period.to; });
+      var missing = 0;
+      res[0].operations.forEach(function (r) {
+        var d = r.date.slice(0, 10);
+        if (r.kind === 'expense' && d >= period.from && d <= period.to &&
+            !(r.category_uuid && res[1][r.category_uuid]) && isNaN(parseFloat(r.amount_eq))) missing++;
+      });
+      return { items: items, missing: missing };
+    });
+  }
+
+  // Собственное окно «Темпа месяца»: с 1-го числа месяца за шесть месяцев до
+  // месяца «По» до конца месяца «По». Ключ запроса зависит только от месяца
+  // «По» и валюты — смена «С» не перезапрашивает (срабатывает кэш).
+  function w1PaceMonths(toStr) {
+    var y = parseInt(toStr.slice(0, 4), 10);
+    var m = parseInt(toStr.slice(5, 7), 10) - 1;
+    var months = [];
+    for (var k = 6; k >= 0; k--) {
+      var mm = m - k;
+      var yy = y;
+      while (mm < 0) { mm += 12; yy -= 1; }
+      months.push({ y: yy, m: mm, key: yy + '-' + pad2(mm + 1) });
+    }
+    return months; // от старого к выбранному (последний)
+  }
+
+  function w1LoadPaceExpenses(period) {
+    var months = w1PaceMonths(period.to);
+    var first = months[0];
+    var last = months[months.length - 1];
+    var lastDay = new Date(Date.UTC(last.y, last.m + 1, 0)).getUTCDate();
+    return Promise.all([
+      fetchAllOperations({
+        from: first.key + '-01T00:00:00', to: last.key + '-' + pad2(lastDay) + 'T23:59:59', eq_currency: period.eq,
+      }),
+      w1LoadTransferSet(),
+    ]).then(function (res) {
+      if (!res[0] || !res[1]) return null;
+      var all = w1ExpenseItems(res[0].operations, res[1]);
+      return { items: all.items, missing: all.missing, months: months };
+    });
+  }
+
+  function w1Missing(count, text) {
+    return count > 0 ? '<div class="treemap-note">' + escapeHtml(text) + '</div>' : '';
+  }
+
+  // Один набор делегированных обработчиков на все новые разделы (вешается один
+  // раз за заход на «Отчёты»): подсказки по data-hint, детализация по
+  // data-w1-cat (категория за весь период) и data-w1-day (один день).
+  function wireWave1Events() {
+    ['view-flow', 'view-top', 'view-cal', 'view-pace'].forEach(function (id) {
+      var root = document.getElementById(id);
+      if (!root) return;
+      root.addEventListener('mousemove', function (ev) {
+        var el = ev.target.closest ? ev.target.closest('[data-hint]') : null;
+        if (el && root.contains(el)) w1ShowHint(el.getAttribute('data-hint'), ev);
+        else w1HideHint();
+      });
+      root.addEventListener('mouseleave', w1HideHint);
+      root.addEventListener('click', function (ev) {
+        var catEl = ev.target.closest('[data-w1-cat]');
+        var p = w1Period();
+        if (catEl) {
+          w1HideHint();
+          goToOperationsForCategory(p.from, p.to, catEl.getAttribute('data-w1-cat'));
+          return;
+        }
+        var dayEl = ev.target.closest('[data-w1-day]');
+        if (dayEl) {
+          w1HideHint();
+          var day = dayEl.getAttribute('data-w1-day');
+          goToOperationsForCategory(day, day, null);
+        }
+      });
+      root.addEventListener('change', function (ev) {
+        if (ev.target && ev.target.id === 'top-limit') {
+          topLimit = parseInt(ev.target.value, 10) || 20;
+          renderTop();
+        }
+      });
+    });
+  }
+
+  // --- «Поток денег» -------------------------------------------------------
+  // Источники слева → центральный узел «Деньги периода» → получатели справа.
+  // Прямого «доход → расход» нет сознательно: данных о том, какой доход что
+  // оплатил, нет (см. подпись под диаграммой). Суммы — серверные /income и
+  // /expense-structure, поэтому равны «Обзору» и «Структуре».
+  var FLOW_MAX_SOURCES = 6;
+  var FLOW_MAX_TARGETS = 8;
+  var FLOW_COLOR_SRC = ['#7a8a5e', '#9fae7f', '#5f6e47'];
+  var FLOW_COLOR_CENTER = '#645c50';
+
+  function w1FlowFold(list, max, restName, restColor) {
+    if (list.length <= max) return list;
+    var head = list.slice(0, max);
+    var rest = 0;
+    list.slice(max).forEach(function (n) { rest += n.value; });
+    head.push({ uuid: null, name: restName, value: rest, color: restColor });
+    return head;
+  }
+
+  function w1FlowModel(income, structure) {
+    var missing = 0;
+    var incMap = {};
+    var incList = [];
+    income.accounts.forEach(function (a) {
+      var v = (a.amount_eq === null || a.amount_eq === undefined || a.amount_eq === '') ? NaN : parseFloat(a.amount_eq);
+      if (isNaN(v)) { missing++; return; }
+      var s = incMap[a.account_uuid];
+      if (!s) {
+        s = incMap[a.account_uuid] = { uuid: a.account_uuid, name: a.account_name, value: 0 };
+        incList.push(s);
+      }
+      s.value += v;
+    });
+    var sources = incList.filter(function (s) { return s.value > 0; })
+      .sort(function (a, b) { return b.value - a.value; });
+    sources.forEach(function (s, i) { s.color = FLOW_COLOR_SRC[i % FLOW_COLOR_SRC.length]; });
+    var targets = [];
+    structure.categories.forEach(function (c) {
+      var v = parseFloat(c.amount_eq);
+      if (isNaN(v)) { missing++; return; }
+      if (v > 0) targets.push({ uuid: c.account_uuid, name: c.account_name, value: v });
+    });
+    targets.sort(function (a, b) { return b.value - a.value; });
+    targets.forEach(function (t, i) { t.color = treemapTileColor(i); });
+
+    var incomeTotal = 0;
+    sources.forEach(function (s) { incomeTotal += s.value; });
+    var expenseTotal = 0;
+    targets.forEach(function (t) { expenseTotal += t.value; });
+
+    var left = w1FlowFold(sources, FLOW_MAX_SOURCES, 'Прочие доходы', '#a19786');
+    var right = w1FlowFold(targets, FLOW_MAX_TARGETS, 'Остальные расходы', '#a19786');
+    var diff = incomeTotal - expenseTotal;
+    if (diff < -0.005) {
+      left = left.concat([{ uuid: null, name: 'Из накоплений', value: -diff, color: '#8c491a' }]);
+    } else if (diff > 0.005) {
+      right = right.concat([{ uuid: null, name: 'Осталось', value: diff, color: '#5f6e47' }]);
+    }
+    return {
+      left: left, right: right,
+      total: Math.max(incomeTotal, expenseTotal),
+      incomplete: !!(income.incomplete || structure.incomplete || missing > 0),
+    };
+  }
+
+  function w1R1(n) { return Math.round(n * 10) / 10; }
+
+  function w1Ribbon(x1, y1, t1, x2, y2, t2, color) {
+    var xm = (x1 + x2) / 2;
+    return '<path d="M' + x1 + ',' + w1R1(y1) + ' C' + xm + ',' + w1R1(y1) + ' ' + xm + ',' + w1R1(y2) + ' ' + x2 + ',' + w1R1(y2) +
+      ' L' + x2 + ',' + w1R1(y2 + t2) + ' C' + xm + ',' + w1R1(y2 + t2) + ' ' + xm + ',' + w1R1(y1 + t1) + ' ' + x1 + ',' + w1R1(y1 + t1) +
+      ' Z" fill="' + color + '" fill-opacity="0.35" pointer-events="none"/>';
+  }
+
+  function w1FlowNodeSvg(n, x, y, h, side, total) {
+    var hint = n.name + ' — ' + w1MoneyPlain(n.value) + ' (' + w1Pct(n.value, total) + '%)';
+    var label = '';
+    if (h >= 12) {
+      var lx = side === 'left' ? x - 6 : x + 20;
+      var anchor = side === 'left' ? 'end' : 'start';
+      var two = h >= 24;
+      var ty = y + h / 2 + (two ? -2 : 4);
+      label = '<text x="' + lx + '" y="' + w1R1(ty) + '" text-anchor="' + anchor + '" class="flow-label">' +
+        escapeHtml(w1Truncate(n.name, 20)) +
+        (two ? '<tspan x="' + lx + '" dy="14" class="flow-label-sum">' + escapeHtml(w1MoneyPlain(n.value)) + '</tspan>' : '') +
+        '</text>';
+    }
+    var clickable = !!n.uuid;
+    return '<g class="flow-node' + (clickable ? ' w1-click' : '') + '" data-hint="' + escapeHtml(hint) + '"' +
+      (clickable ? ' data-w1-cat="' + escapeHtml(n.uuid) + '"' : '') + '>' +
+      '<rect x="' + x + '" y="' + w1R1(y) + '" width="14" height="' + w1R1(h) + '" rx="2" fill="' + n.color + '"/>' +
+      label + '</g>';
+  }
+
+  function w1FlowSvg(m) {
+    var W = 900, H = 340, GAP = 8, NW = 14;
+    var xL = 176, xC1 = 440, xC2 = 460, xR = 710;
+    var maxGaps = Math.max(m.left.length, m.right.length) - 1;
+    var scale = (H - GAP * Math.max(0, maxGaps)) / m.total;
+    var ribbons = '';
+    var nodes = '';
+    var yL = 0, cL = 0, yR = 0, cR = 0;
+    m.left.forEach(function (n) {
+      var t = n.value * scale;
+      var h = Math.max(3, t);
+      ribbons += w1Ribbon(xL + NW, yL, t, xC1, cL, t, n.color);
+      nodes += w1FlowNodeSvg(n, xL, yL, h, 'left', m.total);
+      yL += h + GAP;
+      cL += t;
+    });
+    m.right.forEach(function (n) {
+      var t = n.value * scale;
+      var h = Math.max(3, t);
+      ribbons += w1Ribbon(xC2, cR, t, xR, yR, t, n.color);
+      nodes += w1FlowNodeSvg(n, xR, yR, h, 'right', m.total);
+      yR += h + GAP;
+      cR += t;
+    });
+    var center = '<g class="flow-node" data-hint="' + escapeHtml('Деньги периода — ' + w1MoneyPlain(m.total)) + '">' +
+      '<rect x="' + xC1 + '" y="0" width="' + (xC2 - xC1) + '" height="' + w1R1(m.total * scale) +
+      '" rx="2" fill="' + FLOW_COLOR_CENTER + '"/></g>';
+    var height = Math.ceil(Math.max(H, yL - GAP, yR - GAP)) + 4;
+    return '<svg class="flow-svg" viewBox="0 0 ' + W + ' ' + height + '" role="img" aria-label="Поток денег">' +
+      ribbons + center + nodes + '</svg>';
+  }
+
+  // Раскладка телефона (≤720px): те же узлы тремя списками «Пришло/Ушло/Осталось».
+  function w1FlowListsHtml(m) {
+    function row(n) {
+      var clickable = !!n.uuid;
+      return '<div class="flow-row' + (clickable ? ' w1-click' : '') + '"' +
+        (clickable ? ' data-w1-cat="' + escapeHtml(n.uuid) + '"' : '') + '>' +
+        '<span class="flow-row-name">' + escapeHtml(n.name) + '</span>' +
+        '<span class="flow-row-sum">' + w1Money(n.value) + ' · ' + w1Pct(n.value, m.total) + '%</span>' +
+        '<div class="reports-bar"><div class="reports-bar-fill" style="width:' + Math.min(100, (n.value / m.total) * 100).toFixed(1) +
+        '%;background:' + n.color + '"></div></div></div>';
+    }
+    var came = m.left.filter(function (n) { return n.name !== 'Из накоплений'; });
+    var deficit = m.left.filter(function (n) { return n.name === 'Из накоплений'; });
+    var went = m.right.filter(function (n) { return n.name !== 'Осталось'; });
+    var saved = m.right.filter(function (n) { return n.name === 'Осталось'; });
+    var rest = saved.concat(deficit);
+    return '<div class="flow-narrow">' +
+      '<h3>Пришло</h3>' + came.map(row).join('') +
+      '<h3>Ушло</h3>' + went.map(row).join('') +
+      (rest.length ? '<h3>' + (saved.length ? 'Осталось' : 'Из накоплений') + '</h3>' + rest.map(row).join('') : '') +
+      '</div>';
+  }
+
+  function renderFlow(m) {
+    var el = document.getElementById('flow-body');
+    if (!el) return;
+    if (!(m.total > 0)) {
+      el.innerHTML = '<p class="wallet-empty">Нет данных за этот период.</p>';
+      return;
+    }
+    el.innerHTML =
+      '<div class="flow-head"><span>Деньги периода</span><b>' + (m.incomplete ? '~ ' : '') + w1Money(m.total) + '</b></div>' +
+      '<div class="flow-wide">' + w1FlowSvg(m) + '</div>' +
+      w1FlowListsHtml(m) +
+      '<div class="treemap-note">Ленты показывают объёмы, а не то, чем именно оплачена трата.</div>' +
+      (m.incomplete ? '<div class="treemap-note">~ у части операций не нашёлся курс — суммы занижены</div>' : '');
+  }
+
+  function refreshFlow() {
+    var el = document.getElementById('flow-body');
+    if (!el) return;
+    el.innerHTML = '<p class="sub">Загрузка…</p>';
+    var token = ++w1Tokens.flow;
+    var p = w1Period();
+    var from = p.from + 'T00:00:00';
+    var to = p.to + 'T23:59:59';
+    Promise.all([
+      fetchReport('income', { from: from, to: to, eq_currency: p.eq }),
+      fetchReport('expense-structure', { from: from, to: to, eq_currency: p.eq }),
+    ])
+      .then(function (res) {
+        if (token !== w1Tokens.flow || !res[0] || !res[1]) return;
+        renderFlow(w1FlowModel(res[0], res[1]));
+      })
+      .catch(function (err) {
+        if (token !== w1Tokens.flow) return;
+        el.innerHTML = reportsErrorHtml('Не удалось загрузить поток денег: ' + err.message);
+      });
+  }
+
+  // --- «Крупнейшие траты» --------------------------------------------------
+  // Порог чипа «разовая»: у категории за период не меньше TOP_ONEOFF_MIN_OPS
+  // операций расхода, и сумма операции не меньше TOP_ONEOFF_FACTOR × медианы
+  // сумм расхода этой категории (медиана — по всем операциям категории
+  // периода, не только по показанным). Константы подбираются по реальным данным.
+  var TOP_ONEOFF_MIN_OPS = 5;
+  var TOP_ONEOFF_FACTOR = 5;
+  var topData = null; // {items, missing} последнего успешного ответа — renderTop перерисовывает без сети при смене «Показать»
+
+  function w1TopRank(items) {
+    var pos = items.filter(function (it) { return it.eq > 0; });
+    var byCat = {};
+    var total = 0;
+    pos.forEach(function (it) {
+      total += it.eq;
+      var k = it.row.category_uuid;
+      (byCat[k] = byCat[k] || []).push(it.eq);
+    });
+    var med = {};
+    Object.keys(byCat).forEach(function (k) { med[k] = { n: byCat[k].length, m: median(byCat[k]) }; });
+    pos.forEach(function (it) {
+      var s = med[it.row.category_uuid];
+      it.oneOff = s.n >= TOP_ONEOFF_MIN_OPS && it.eq >= TOP_ONEOFF_FACTOR * s.m;
+    });
+    pos.sort(function (a, b) {
+      if (b.eq !== a.eq) return b.eq - a.eq;
+      return a.row.date < b.row.date ? 1 : a.row.date > b.row.date ? -1 : 0;
+    });
+    return { ranked: pos, total: total };
+  }
+
+  function w1TopRowHtml(it, total) {
+    var r = it.row;
+    var native = r.symbol && r.symbol !== eqCurrencySymbol() ? '<small class="top-native">' + fmtNative(r.amount, r.symbol) + '</small>' : '';
+    var comment = r.comment ? escapeHtml(r.comment) : '—';
+    return '<div class="top-row w1-click"' + (r.category_uuid ? ' data-w1-cat="' + escapeHtml(r.category_uuid) + '"' : '') + '>' +
+      '<div class="top-date">' + w1DateRu(it.day) + '</div>' +
+      '<div class="top-cat">' + categoryIconHtml(r.icon_sha256) + '<span>' + escapeHtml(r.category_name) + '</span></div>' +
+      '<div class="top-comment">' + comment + (it.oneOff ? ' <span class="kpi-chip chip-bad top-chip">разовая</span>' : '') + '</div>' +
+      '<div class="top-sum">' + w1Money(it.eq) + native + '</div>' +
+      '<div class="top-share">' + ((it.eq / total) * 100).toFixed(1) + '%</div>' +
+      '</div>';
+  }
+
+  function renderTop() {
+    var el = document.getElementById('top-body');
+    if (!el || !topData) return;
+    var rk = w1TopRank(topData.items);
+    var note = w1Missing(topData.missing, '~ у части операций не нашёлся курс — они не попали в список');
+    if (!rk.ranked.length) {
+      el.innerHTML = '<p class="wallet-empty">Нет расходов за этот период.</p>' + note;
+      return;
+    }
+    var shown = rk.ranked.slice(0, topLimit);
+    var shownSum = 0;
+    var oneOffCount = 0;
+    var oneOffSum = 0;
+    shown.forEach(function (it) {
+      shownSum += it.eq;
+      if (it.oneOff) { oneOffCount++; oneOffSum += it.eq; }
+    });
+    var options = [10, 20, 50].map(function (n) {
+      return '<option value="' + n + '"' + (n === topLimit ? ' selected' : '') + '>' + n + '</option>';
+    }).join('');
+    el.innerHTML =
+      '<div class="section-head top-head"><div class="top-summary">' +
+      '<div>Топ-' + shown.length + ' — ' + w1Pct(shownSum, rk.total) + '% расхода периода</div>' +
+      (oneOffCount ? '<div class="top-oneoff">Разовые: ' + oneOffCount + ' на сумму ' + w1Money(oneOffSum) + '</div>' : '') +
+      '</div><label class="section-head-select">Показать<select id="top-limit">' + options + '</select></label></div>' +
+      '<div class="top-table">' +
+      '<div class="top-row top-row-head"><div>Дата</div><div>Категория</div><div>Комментарий</div><div>Сумма</div><div>Доля</div></div>' +
+      shown.map(function (it) { return w1TopRowHtml(it, rk.total); }).join('') +
+      '</div>' + note;
+  }
+
+  function refreshTop() {
+    var el = document.getElementById('top-body');
+    if (!el) return;
+    el.innerHTML = '<p class="sub">Загрузка…</p>';
+    var token = ++w1Tokens.top;
+    w1LoadPeriodExpenses(w1Period())
+      .then(function (data) {
+        if (token !== w1Tokens.top || !data) return;
+        topData = data;
+        renderTop();
+      })
+      .catch(function (err) {
+        if (token !== w1Tokens.top) return;
+        el.innerHTML = reportsErrorHtml('Не удалось загрузить крупнейшие траты: ' + err.message);
+      });
+  }
+  // --- «Календарь трат» ----------------------------------------------------
+  // Тепловая карта по дням периода: столбец — неделя с понедельника, строка —
+  // день недели. Яркость — четыре уровня по квартилям ненулевых дней (одна
+  // крупная трата не делает остальные дни неразличимыми), ноль — отдельный
+  // нейтральный цвет.
+  var calData = null;
+
+  function w1CalModel(data, period) {
+    var today = w1Today();
+    var days = {};
+    var total = 0;
+    data.items.forEach(function (it) {
+      if (it.eq === 0) return;
+      var d = days[it.day] || (days[it.day] = { sum: 0, n: 0, cats: {} });
+      d.sum += it.eq;
+      d.n++;
+      var nm = it.row.category_name || '—';
+      d.cats[nm] = (d.cats[nm] || 0) + it.eq;
+      total += it.eq;
+    });
+    var counted = period.to < today ? period.to : today; // правая граница среднего и «дней без трат»
+    var countedDays = counted >= period.from ? w1DaysBetween(period.from, counted) + 1 : 0;
+    var sums = [];
+    Object.keys(days).forEach(function (k) { if (days[k].sum > 0 && k <= counted) sums.push(days[k].sum); });
+    sums.sort(function (a, b) { return a - b; });
+    var q = [w1Quantile(sums, 0.25), w1Quantile(sums, 0.5), w1Quantile(sums, 0.75)];
+    var best = null;
+    var zero = 0;
+    var streak = 0;
+    var longest = 0;
+    var countedTotal = 0;
+    for (var i = 0; i < countedDays; i++) {
+      var day = w1AddDays(period.from, i);
+      var s = days[day] ? days[day].sum : 0;
+      countedTotal += s > 0 ? s : 0;
+      if (s > 0) {
+        streak = 0;
+        if (!best || s > best.sum) best = { day: day, sum: s };
+      } else {
+        zero++;
+        streak++;
+        if (streak > longest) longest = streak;
+      }
+    }
+    return {
+      days: days, q: q, today: today, from: period.from, to: period.to,
+      total: total, countedDays: countedDays, countedTotal: countedTotal,
+      zero: zero, longest: longest, best: best, missing: data.missing,
+    };
+  }
+
+  function w1CalLevel(sum, q) {
+    if (!(sum > 0)) return 0;
+    if (sum <= q[0]) return 1;
+    if (sum <= q[1]) return 2;
+    if (sum <= q[2]) return 3;
+    return 4;
+  }
+
+  function w1CalGridHtml(m) {
+    var startMon = w1AddDays(m.from, -w1Dow(m.from));
+    var endSun = w1AddDays(m.to, 6 - w1Dow(m.to));
+    var weeks = (w1DaysBetween(startMon, endSun) + 1) / 7;
+    var cols = '';
+    for (var w = 0; w < weeks; w++) {
+      var label = '';
+      for (var r = 0; r < 7; r++) {
+        var dd = w1AddDays(startMon, w * 7 + r);
+        if (dd.slice(8, 10) === '01' && dd >= m.from && dd <= m.to && (w > 0 || dd === m.from)) {
+          var mi = parseInt(dd.slice(5, 7), 10) - 1;
+          label = RU_MONTH_FULL[mi] + (mi === 0 ? ' ' + dd.slice(0, 4) : '');
+        }
+      }
+      if (w === 0 && !label) label = RU_MONTH_FULL[parseInt(m.from.slice(5, 7), 10) - 1];
+      var cells = '';
+      for (var rr = 0; rr < 7; rr++) {
+        var day = w1AddDays(startMon, w * 7 + rr);
+        var info = m.days[day];
+        var cls = 'cal-cell';
+        var attrs = '';
+        if (day < m.from || day > m.to) {
+          cls += ' cal-out';
+        } else if (day > m.today) {
+          cls += ' cal-future';
+        } else if (info && info.sum > 0) {
+          cls += ' cal-l' + w1CalLevel(info.sum, m.q) + ' w1-click';
+          var top = null;
+          Object.keys(info.cats).forEach(function (nm) { if (!top || info.cats[nm] > info.cats[top]) top = nm; });
+          attrs = ' data-w1-day="' + day + '" data-hint="' +
+            escapeHtml(w1DateLong(day) + ' — ' + w1MoneyPlain(info.sum) + ' · ' + info.n + ' опер.' +
+              '\nБольше всего: ' + top + ' — ' + w1MoneyPlain(info.cats[top])) + '"';
+        } else {
+          cls += ' cal-l0';
+          attrs = ' data-hint="' + escapeHtml(w1DateLong(day) + ' — трат не было') + '"';
+        }
+        cells += '<div class="' + cls + '"' + attrs + '></div>';
+      }
+      cols += '<div class="cal-week"><div class="cal-month">' + escapeHtml(label) + '</div>' + cells + '</div>';
+    }
+    var dows = WEEKDAY_ABBR.map(function (n) { return '<div class="cal-dow">' + n + '</div>'; }).join('');
+    return '<div class="cal-map"><div class="cal-dows"><div class="cal-month"></div>' + dows + '</div>' +
+      '<div class="cal-scroll" id="cal-scroll"><div class="cal-weeks">' + cols + '</div></div></div>';
+  }
+
+  function renderCalendar() {
+    var el = document.getElementById('cal-body');
+    if (!el || !calData) return;
+    var m = calData;
+    if (!(m.total > 0)) {
+      el.innerHTML = '<p class="wallet-empty">Нет расходов за этот период.</p>' +
+        w1Missing(m.missing, '~ у части операций не нашёлся курс — суммы дней занижены');
+      return;
+    }
+    var avg = m.countedDays ? m.countedTotal / m.countedDays : 0;
+    var tiles =
+      kpiTileHtml('Самый дорогой день', m.best ? w1Money(m.best.sum) : '—', '', m.best ? w1DateLong(m.best.day) : '') +
+      kpiTileHtml('Дней без трат', m.zero + ' из ' + m.countedDays, '',
+        m.longest > 0 ? 'самая длинная серия: ' + m.longest + ' дн.' : 'серий без трат нет') +
+      kpiTileHtml('В среднем в день', w1Money(avg), '', 'за ' + m.countedDays + ' дн.');
+    var legend = '<div class="cal-legend">меньше ' +
+      [0, 1, 2, 3, 4].map(function (l) { return '<span class="cal-cell cal-l' + l + '"></span>'; }).join('') + ' больше</div>';
+    el.innerHTML = '<div class="kpi-grid cal-kpis">' + tiles + '</div>' + w1CalGridHtml(m) + legend +
+      w1Missing(m.missing, '~ у части операций не нашёлся курс — суммы дней занижены');
+    calScrollToEnd();
+  }
+
+  // Карта открыта на самых свежих неделях. Пока раздел скрыт (display:none),
+  // scrollWidth равен 0 — поэтому вызывается ещё и при показе раздела
+  // (switchReportsView).
+  function calScrollToEnd() {
+    var sc = document.getElementById('cal-scroll');
+    if (sc && sc.scrollWidth > 0) sc.scrollLeft = sc.scrollWidth;
+  }
+
+  // --- «Темп месяца» -------------------------------------------------------
+  // Накопительный расход месяца по дням «По» против «обычного темпа» —
+  // медианы накопленных расходов за тот же день до шести предыдущих месяцев
+  // с расходами (нужно ≥ 2). Медиана, а не среднее: один аномальный месяц не
+  // сдвигает норму. Прогноз = потрачено + обычный остаток месяца с этой точки
+  // (линейная экстраполяция врала бы: аренда в начале, крупные платежи в конце).
+  var paceModel = null;
+  var PACE_MIN_HISTORY = 2;
+
+  function w1DaysInMonth(m) { return new Date(Date.UTC(m.y, m.m + 1, 0)).getUTCDate(); }
+
+  function w1PaceModel(data, period) {
+    var months = data.months;
+    var sel = months[months.length - 1];
+    var N = w1DaysInMonth(sel);
+    var daily = {};
+    months.forEach(function (m) { daily[m.key] = {}; });
+    data.items.forEach(function (it) {
+      var d = daily[it.day.slice(0, 7)];
+      if (!d) return;
+      var n = parseInt(it.day.slice(8, 10), 10);
+      d[n] = (d[n] || 0) + it.eq;
+    });
+    // Накопленная сумма по дням 1…N выбранного месяца; у месяца короче N хвост
+    // продлевается последним значением, у длиннее — берутся первые N дней.
+    function cumulative(m) {
+      var arr = [0];
+      var acc = 0;
+      var len = w1DaysInMonth(m);
+      var d = daily[m.key];
+      for (var i = 1; i <= N; i++) {
+        if (i <= len) acc += d[i] || 0;
+        arr.push(acc);
+      }
+      return { arr: arr, total: acc };
+    }
+    var cumSel = cumulative(sel).arr;
+    var hist = [];
+    months.slice(0, months.length - 1).forEach(function (m) {
+      var c = cumulative(m);
+      var full = 0;
+      Object.keys(daily[m.key]).forEach(function (k) { full += daily[m.key][k]; });
+      if (full > 0) hist.push(c.arr);
+    });
+    var baseline = null;
+    if (hist.length >= PACE_MIN_HISTORY) {
+      baseline = [0];
+      for (var d = 1; d <= N; d++) baseline.push(median(hist.map(function (h) { return h[d]; })));
+    }
+    var today = w1Today();
+    var state = sel.key > today.slice(0, 7) ? 'future' : sel.key === today.slice(0, 7) ? 'current' : 'closed';
+    var cmpDay = state === 'current' ? parseInt(today.slice(8, 10), 10) : N;
+    var spent = cumSel[cmpDay];
+    var usual = baseline ? baseline[cmpDay] : null;
+    var forecast = baseline && state === 'current' ? spent + Math.max(0, baseline[N] - baseline[cmpDay]) : null;
+    return {
+      sel: sel, N: N, state: state, cmpDay: cmpDay, cumSel: cumSel, hist: hist, baseline: baseline,
+      spent: spent, usual: usual, forecast: forecast, missing: data.missing,
+      hasAny: cumSel[N] > 0 || hist.length > 0,
+    };
+  }
+
+  function w1NiceMax(v) {
+    if (!(v > 0)) return 1;
+    var e = Math.pow(10, Math.floor(Math.log(v) / Math.LN10));
+    var f = v / e;
+    return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * e;
+  }
+
+  // Сокращённая сумма для осей и ячеек: «1,2к», «34к», «1,2М» (десятичная запятая, один знак у малых).
+  function w1Short(n) {
+    function dec(v) { return (v < 10 ? String(Math.round(v * 10) / 10) : String(Math.round(v))).replace('.', ','); }
+    if (n >= 1e6) return dec(n / 1e6) + 'М';
+    if (n >= 1e3) return dec(n / 1e3) + 'к';
+    if (n > 0 && n < 1) return dec(n); // не «0» в закрашенной ячейке
+    return String(Math.round(n));
+  }
+
+  // Размер viewBox — по раскладке на момент отрисовки: на телефоне уже, чтобы
+  // подписи осей не уменьшались вместе с графиком (renderPace).
+  var paceW = 900, paceH = 300;
+  var PACE_L = 52, PACE_R = 14, PACE_T = 12, PACE_B = 28;
+
+  function w1PaceX(d, N) { return PACE_L + (N > 1 ? (d - 1) / (N - 1) : 0) * (paceW - PACE_L - PACE_R); }
+
+  function w1PaceChartSvg(m) {
+    var N = m.N;
+    var maxV = m.cumSel[m.cmpDay];
+    if (m.forecast !== null) maxV = Math.max(maxV, m.forecast);
+    m.hist.forEach(function (h) { maxV = Math.max(maxV, h[N]); });
+    if (m.baseline) maxV = Math.max(maxV, m.baseline[N]);
+    var yMax = w1NiceMax(maxV);
+    function y(v) { return PACE_T + (1 - v / yMax) * (paceH - PACE_T - PACE_B); }
+    function pts(arr, from, to) {
+      var s = [];
+      for (var d = from; d <= to; d++) s.push(w1R1(w1PaceX(d, N)) + ',' + w1R1(y(arr[d])));
+      return s.join(' ');
+    }
+    var grid = '';
+    for (var k = 0; k <= 4; k++) {
+      var gv = (yMax * k) / 4;
+      grid += '<line x1="' + PACE_L + '" x2="' + (paceW - PACE_R) + '" y1="' + w1R1(y(gv)) + '" y2="' + w1R1(y(gv)) +
+        '" class="pace-grid"/><text x="' + (PACE_L - 6) + '" y="' + w1R1(y(gv) + 4) + '" text-anchor="end" class="pace-axis">' +
+        w1Short(gv) + '</text>';
+    }
+    var xl = '';
+    for (var d = 1; d <= N; d++) {
+      if (d === 1 || d === N || d % 5 === 0) {
+        xl += '<text x="' + w1R1(w1PaceX(d, N)) + '" y="' + (paceH - 8) + '" text-anchor="middle" class="pace-axis">' + d + '</text>';
+      }
+    }
+    var lines = '';
+    m.hist.forEach(function (h) { lines += '<polyline class="pace-hist" points="' + pts(h, 1, N) + '"/>'; });
+    if (m.baseline) lines += '<polyline class="pace-usual" points="' + pts(m.baseline, 1, N) + '"/>';
+    if (m.forecast !== null) {
+      lines += '<polyline class="pace-forecast" points="' + w1R1(w1PaceX(m.cmpDay, N)) + ',' + w1R1(y(m.spent)) + ' ' +
+        w1R1(w1PaceX(N, N)) + ',' + w1R1(y(m.forecast)) + '"/>';
+    }
+    lines += '<polyline class="pace-cur" points="' + pts(m.cumSel, 1, m.cmpDay) + '"/>';
+    return '<svg class="pace-svg" id="pace-svg" viewBox="0 0 ' + paceW + ' ' + paceH + '" role="img" aria-label="Темп месяца">' +
+      grid + xl + lines +
+      '<line id="pace-cursor" class="pace-cursor" y1="' + PACE_T + '" y2="' + (paceH - PACE_B) + '" x1="0" x2="0" visibility="hidden"/>' +
+      '</svg>';
+  }
+
+  function w1PaceTilesHtml(m) {
+    var closed = m.state === 'closed';
+    var tiles = kpiTileHtml(closed ? 'Итого за месяц' : 'Потрачено', w1Money(m.spent), '',
+      closed ? 'за весь месяц' : 'на ' + m.cmpDay + '-е число');
+    if (m.baseline) {
+      var chip = m.usual > 0 ? kpiChipHtml(String(m.spent), String(m.usual), 'down') : '';
+      tiles += kpiTileHtml(closed ? 'Обычно за месяц' : 'Обычно к этому дню', w1Money(m.usual), '', 'медиана прошлых месяцев');
+      tiles += kpiTileHtml('Отличие', chip || '—', '', 'от обычного');
+      if (m.forecast !== null) tiles += kpiTileHtml('К концу месяца', w1Money(m.forecast), '', 'прогноз');
+    }
+    return '<div class="kpi-grid pace-kpis">' + tiles + '</div>';
+  }
+
+  function w1PaceHintText(m, d) {
+    var parts = [];
+    if (d <= m.cmpDay) parts.push('потрачено ' + w1MoneyPlain(m.cumSel[d]));
+    if (m.baseline) parts.push('обычно ' + w1MoneyPlain(m.baseline[d]));
+    return d + ' ' + RU_MONTH_GEN[m.sel.m] + ': ' + parts.join(', ');
+  }
+
+  function w1WirePace(m) {
+    var svg = document.getElementById('pace-svg');
+    if (!svg) return;
+    var cursor = document.getElementById('pace-cursor');
+    function move(ev) {
+      var r = svg.getBoundingClientRect();
+      if (!r.width) return;
+      var vx = ((ev.clientX - r.left) / r.width) * paceW;
+      var span = paceW - PACE_L - PACE_R;
+      var d = m.N > 1 ? Math.round(((vx - PACE_L) / span) * (m.N - 1)) + 1 : 1;
+      d = Math.max(1, Math.min(m.N, d));
+      var x = w1R1(w1PaceX(d, m.N));
+      cursor.setAttribute('x1', x);
+      cursor.setAttribute('x2', x);
+      cursor.setAttribute('visibility', 'visible');
+      w1ShowHint(w1PaceHintText(m, d), ev);
+    }
+    svg.addEventListener('pointermove', move);
+    svg.addEventListener('pointerdown', move); // касание на телефоне
+    svg.addEventListener('pointerleave', function () {
+      cursor.setAttribute('visibility', 'hidden');
+      w1HideHint();
+    });
+  }
+
+  function renderPace() {
+    var el = document.getElementById('pace-body');
+    if (!el || !paceModel) return;
+    var m = paceModel;
+    var caption = '<div class="pace-month">Месяц: ' + RU_MONTH_FULL[m.sel.m] + ' ' + m.sel.y + '</div>';
+    if (m.state === 'future') {
+      el.innerHTML = caption + '<p class="wallet-empty">Этот месяц ещё не начался.</p>';
+      return;
+    }
+    if (!m.hasAny) {
+      el.innerHTML = caption + '<p class="wallet-empty">Нет расходов в этом месяце.</p>' +
+        w1Missing(m.missing, '~ у части операций не нашёлся курс — суммы занижены');
+      return;
+    }
+    paceW = isMobileLayout() ? 380 : 900;
+    paceH = isMobileLayout() ? 260 : 300;
+    var legend = '<div class="pace-legend">' +
+      '<span><i class="pace-key pace-key-cur"></i>месяц</span>' +
+      (m.baseline ? '<span><i class="pace-key pace-key-usual"></i>обычно</span>' : '') +
+      (m.forecast !== null ? '<span><i class="pace-key pace-key-forecast"></i>прогноз</span>' : '') +
+      (m.hist.length ? '<span><i class="pace-key pace-key-hist"></i>прошлые месяцы</span>' : '') + '</div>';
+    el.innerHTML = caption + w1PaceTilesHtml(m) + '<div class="pace-chart">' + w1PaceChartSvg(m) + '</div>' + legend +
+      (m.baseline ? '' : '<div class="treemap-note">Мало истории для обычного темпа: нужно хотя бы два прошлых месяца с расходами.</div>') +
+      w1Missing(m.missing, '~ у части операций не нашёлся курс — суммы занижены');
+    w1WirePace(m);
+  }
+
+  function refreshPace() {
+    var el = document.getElementById('pace-body');
+    if (!el) return;
+    el.innerHTML = '<p class="sub">Загрузка…</p>';
+    var token = ++w1Tokens.pace;
+    var p = w1Period();
+    w1LoadPaceExpenses(p)
+      .then(function (data) {
+        if (token !== w1Tokens.pace || !data) return;
+        paceModel = w1PaceModel(data, p);
+        renderPace();
+      })
+      .catch(function (err) {
+        if (token !== w1Tokens.pace) return;
+        el.innerHTML = reportsErrorHtml('Не удалось загрузить темп месяца: ' + err.message);
+      });
+  }
+
+  function refreshCalendar() {
+    var el = document.getElementById('cal-body');
+    if (!el) return;
+    el.innerHTML = '<p class="sub">Загрузка…</p>';
+    var token = ++w1Tokens.cal;
+    var p = w1Period();
+    w1LoadPeriodExpenses(p)
+      .then(function (data) {
+        if (token !== w1Tokens.cal || !data) return;
+        calData = w1CalModel(data, p);
+        renderCalendar();
+      })
+      .catch(function (err) {
+        if (token !== w1Tokens.cal) return;
+        el.innerHTML = reportsErrorHtml('Не удалось загрузить календарь трат: ' + err.message);
+      });
+  }
+  // ==========================================================================
+  // Новые отчёты, волна 2 (change reports-changes-and-heatmap): «Что
+  // изменилось», «Средний чек и частота», «Категории по месяцам», «Ритм
+  // недели». Префикс w2. Помощники (w1*, Transfer-множество, окно операций,
+  // плавающая подсказка) — из первой волны.
+  // ==========================================================================
+  var w2Tokens = { change: 0, check: 0, heat: 0, rhythm: 0 };
+  var heatMode = 'all'; // «Яркость»: 'all' | 'row' — живёт, пока открыты «Отчёты»
+  var rhythmMode = 'avg'; // «Показывать»: 'avg' | 'total'
+  var heatData = null;
+  var rhythmData = null;
+  var W2_HEAT_ROWS = 15;
+  var W2_RHYTHM_ROWS = 8;
+  var W2_CHANGE_BARS = 8;
+  var W2_REASON_MIN_OPS = 3; // «Главная причина» — от трёх операций в каждом периоде
+  var W2_DAY_NAMES = ['понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота', 'воскресенье'];
+  var W2_DAY_DATIVE = ['понедельникам', 'вторникам', 'средам', 'четвергам', 'пятницам', 'субботам', 'воскресеньям'];
+
+  // Период сравнения — тот же, что считает «Обзор» (режим один на все разделы).
+  function w2Cmp(p) {
+    var mode = document.getElementById('structure-cmp-mode').value;
+    var r = computeCmpRange(mode, p.from, p.to);
+    return r ? { from: isoDate(r.from), to: isoDate(r.to) } : null;
+  }
+
+  function w2Num(s) {
+    if (s === null || s === undefined || s === '') return NaN;
+    return parseFloat(s);
+  }
+
+  // Сумма со знаком: «+15 000 $» / «−3 000 $» (HTML) и то же текстом для подсказок.
+  function w2Signed(n) { return (n > 0 ? '+' : n < 0 ? '−' : '') + w1Money(Math.abs(n)); }
+  function w2SignedPlain(n) { return (n > 0 ? '+' : n < 0 ? '−' : '') + w1MoneyPlain(Math.abs(n)); }
+
+  // Пять шагов яркости от суммы по корню — небольшие значения не тонут на фоне максимума.
+  function w2Level(v, max) {
+    if (!(v > 0) || !(max > 0)) return 0;
+    return Math.min(5, Math.max(1, Math.ceil(5 * Math.sqrt(v / max))));
+  }
+
+  function w2CmpDisabledHtml() {
+    return '<p class="wallet-empty">Выберите период сравнения, чтобы увидеть, что изменилось.</p>' +
+      '<button type="button" class="btn btn-secondary" data-w2-overview>К «Обзору»</button>';
+  }
+
+  // Делегированные обработчики четырёх новых разделов: подсказки (data-hint),
+  // детализация (data-w1-cat — вся полоса периода; data-w2-heat — месяц ячейки),
+  // кнопка «К «Обзору»» и два переключателя режима.
+  function wireWave2Events() {
+    ['view-heat', 'view-rhythm', 'view-change', 'view-check'].forEach(function (id) {
+      var root = document.getElementById(id);
+      if (!root) return;
+      root.addEventListener('mousemove', function (ev) {
+        var el = ev.target.closest ? ev.target.closest('[data-hint]') : null;
+        if (el && root.contains(el)) w1ShowHint(el.getAttribute('data-hint'), ev);
+        else w1HideHint();
+      });
+      root.addEventListener('mouseleave', w1HideHint);
+      root.addEventListener('click', function (ev) {
+        var t = ev.target;
+        if (t.closest('[data-w2-overview]')) {
+          pushReportsHistory();
+          switchReportsView('over');
+          return;
+        }
+        var cell = t.closest('[data-w2-heat]');
+        if (cell) {
+          w1HideHint();
+          var parts = cell.getAttribute('data-w2-heat').split('|');
+          var p = w1Period();
+          var ms = parts[1];
+          var last = new Date(Date.UTC(parseInt(ms.slice(0, 4), 10), parseInt(ms.slice(5, 7), 10), 0)).getUTCDate();
+          var a = ms > p.from ? ms : p.from;
+          var me = ms.slice(0, 8) + pad2(last);
+          var b = me < p.to ? me : p.to;
+          goToOperationsForCategory(a, b, parts[0]);
+          return;
+        }
+        var cat = t.closest('[data-w1-cat]');
+        if (cat) {
+          w1HideHint();
+          var pp = w1Period();
+          goToOperationsForCategory(pp.from, pp.to, cat.getAttribute('data-w1-cat'));
+        }
+      });
+      root.addEventListener('change', function (ev) {
+        if (ev.target && ev.target.id === 'heat-mode') {
+          heatMode = ev.target.value === 'row' ? 'row' : 'all';
+          renderHeat();
+        } else if (ev.target && ev.target.id === 'rhythm-mode') {
+          rhythmMode = ev.target.value === 'total' ? 'total' : 'avg';
+          renderRhythm();
+        }
+      });
+    });
+  }
+
+  // --- «Что изменилось» ----------------------------------------------------
+  // Горизонтальный каскад расхода: «Было» → сдвиги категорий (до 8 с самым
+  // большим модулем, от роста к падению) → «Остальное» → «Стало». «Остальное»
+  // = (стало − было) − Σ показанных сдвигов, поэтому каскад сходится по
+  // построению, даже если сервер отдал лишь топ-20 категорий.
+  var changeData = null;
+
+  function w2ChangeModel(nowExp, beforeExp, moves) {
+    var now = w2Num(nowExp.total_eq) || 0;
+    var before = w2Num(beforeExp.total_eq) || 0;
+    var rows = moves.rows.map(function (r) {
+      var n = w2Num(r.amount_now_eq) || 0;
+      var b = w2Num(r.amount_before_eq) || 0;
+      return { uuid: r.account_uuid, name: r.account_name, icon: r.icon_sha256, now: n, before: b, delta: n - b };
+    });
+    var shown = rows.slice().sort(function (a, b) { return Math.abs(b.delta) - Math.abs(a.delta); })
+      .slice(0, W2_CHANGE_BARS)
+      .filter(function (r) { return r.delta !== 0; })
+      .sort(function (a, b) { return b.delta - a.delta; });
+    var sum = 0;
+    shown.forEach(function (r) { sum += r.delta; });
+    var rest = (now - before) - sum;
+    if (Math.abs(rest) < 0.01) rest = 0;
+    return {
+      now: now, before: before, rows: rows, shown: shown, rest: rest,
+      incomplete: !!(nowExp.incomplete || beforeExp.incomplete || moves.incomplete),
+    };
+  }
+
+  function w2WaterfallHtml(m) {
+    var steps = [{ kind: 'total', label: 'Было', value: m.before, from: 0, to: m.before }];
+    var c = m.before;
+    m.shown.forEach(function (r) {
+      steps.push({ kind: r.delta > 0 ? 'up' : 'down', label: r.name, icon: r.icon, uuid: r.uuid, value: r.delta, from: c, to: c + r.delta, row: r });
+      c += r.delta;
+    });
+    if (m.rest !== 0) {
+      steps.push({ kind: m.rest > 0 ? 'up' : 'down', label: 'Остальное', value: m.rest, from: c, to: c + m.rest });
+      c += m.rest;
+    }
+    steps.push({ kind: 'total', label: 'Стало', value: m.now, from: 0, to: m.now });
+    var lo = 0;
+    var hi = 0;
+    steps.forEach(function (s) {
+      lo = Math.min(lo, s.from, s.to);
+      hi = Math.max(hi, s.from, s.to);
+    });
+    var span = hi - lo || 1;
+    function pos(v) { return ((v - lo) / span) * 100; }
+    return '<div class="wf">' + steps.map(function (s) {
+      var a = Math.min(s.from, s.to);
+      var b = Math.max(s.from, s.to);
+      var left = pos(a);
+      var width = Math.max(0.4, pos(b) - pos(a));
+      var cls = s.kind === 'total' ? 'wf-total' : s.kind === 'up' ? 'wf-up' : 'wf-down';
+      var valTxt = s.kind === 'total' ? w1Money(s.value) : w2Signed(s.value);
+      var hint = s.row
+        ? s.label + ': было ' + w1MoneyPlain(s.row.before) + ' → стало ' + w1MoneyPlain(s.row.now) + ' (' + w2SignedPlain(s.value) + ')'
+        : s.label + ': ' + (s.kind === 'total' ? w1MoneyPlain(s.value) : w2SignedPlain(s.value));
+      var click = s.uuid ? ' w1-click" data-w1-cat="' + escapeHtml(s.uuid) : '';
+      return '<div class="wf-row' + click + '" data-hint="' + escapeHtml(hint) + '">' +
+        '<div class="wf-label">' + (s.icon ? categoryIconHtml(s.icon) : '') + '<span>' + escapeHtml(w1Truncate(s.label, 28)) + '</span></div>' +
+        '<div class="wf-track"><div class="wf-bar ' + cls + '" style="left:' + left.toFixed(2) + '%;width:' + width.toFixed(2) + '%"></div></div>' +
+        '<div class="wf-val ' + (s.kind === 'up' ? 'delta-up' : s.kind === 'down' ? 'delta-down' : '') + '">' + valTxt + '</div></div>';
+    }).join('') + '</div>';
+  }
+
+  function w2ChangeTableHtml(m) {
+    var head = '<div class="w2-row w2-change-row w2-head"><div>Категория</div><div class="w2-num">Было</div>' +
+      '<div class="w2-num">Стало</div><div class="w2-num">Сдвиг</div><div class="w2-num">%</div></div>';
+    var body = m.rows.map(function (r) {
+      var pct = r.before === 0 ? 'новая' : r.now === 0 ? 'нет' : (r.delta > 0 ? '+' : r.delta < 0 ? '−' : '') + Math.round(Math.abs(r.delta / r.before) * 100) + '%';
+      var cls = r.delta > 0 ? 'delta-up' : r.delta < 0 ? 'delta-down' : '';
+      return '<div class="w2-row w2-change-row w1-click" data-w1-cat="' + escapeHtml(r.uuid) + '">' +
+        '<div class="w2-name">' + categoryIconHtml(r.icon) + '<span>' + escapeHtml(r.name) + '</span></div>' +
+        '<div class="w2-num" data-l="Было">' + w1Money(r.before) + '</div>' +
+        '<div class="w2-num" data-l="Стало">' + w1Money(r.now) + '</div>' +
+        '<div class="w2-num ' + cls + '" data-l="Сдвиг">' + w2Signed(r.delta) + '</div>' +
+        '<div class="w2-num ' + cls + '" data-l="%">' + pct + '</div></div>';
+    }).join('');
+    return '<div class="w2-table">' + head + body + '</div>';
+  }
+
+  function renderChange() {
+    var el = document.getElementById('change-body');
+    if (!el || !changeData) return;
+    var m = changeData;
+    if (!m.rows.length) {
+      el.innerHTML = '<p class="wallet-empty">Не из чего сравнивать — нет категорий с известной суммой в обоих периодах.</p>';
+      return;
+    }
+    el.innerHTML = w2WaterfallHtml(m) + w2ChangeTableHtml(m) +
+      (m.incomplete ? '<div class="treemap-note">~ у части категорий не нашёлся курс в одном из периодов</div>' : '');
+  }
+
+  function refreshChange() {
+    var el = document.getElementById('change-body');
+    if (!el) return;
+    var token = ++w2Tokens.change;
+    var p = w1Period();
+    var cmp = w2Cmp(p);
+    if (!cmp) { // без сравнения — ни одного запроса
+      changeData = null;
+      el.innerHTML = w2CmpDisabledHtml();
+      return;
+    }
+    el.innerHTML = '<p class="sub">Загрузка…</p>';
+    var from = p.from + 'T00:00:00';
+    var to = p.to + 'T23:59:59';
+    var cmpFrom = cmp.from + 'T00:00:00';
+    var cmpTo = cmp.to + 'T23:59:59';
+    Promise.all([
+      fetchReport('expense', { from: from, to: to, eq_currency: p.eq }),
+      fetchReport('expense', { from: cmpFrom, to: cmpTo, eq_currency: p.eq }),
+      fetchReport('expense-biggest-moves', { from: from, to: to, cmp_from: cmpFrom, cmp_to: cmpTo, eq_currency: p.eq, limit: 20 }),
+    ])
+      .then(function (res) {
+        if (token !== w2Tokens.change || !res[0] || !res[1] || !res[2]) return;
+        changeData = w2ChangeModel(res[0], res[1], res[2]);
+        renderChange();
+      })
+      .catch(function (err) {
+        if (token !== w2Tokens.change) return;
+        el.innerHTML = reportsErrorHtml('Не удалось загрузить изменения: ' + err.message);
+      });
+  }
+
+  // --- «Средний чек и частота» --------------------------------------------
+  // Расход = число операций × средний чек. n и сумма — из /expense-structure
+  // (op_count и amount_eq), для сравнения — второй вызов за период сравнения
+  // как за обычный. Вклад частоты (n₁−n₀)·a₀ и чека n₁·(a₁−a₀) дают в сумме
+  // точное изменение расхода категории; это «вклад», а не причинность.
+  var checkData = null;
+
+  function w2CheckRow(r) {
+    var amount = w2Num(r.amount_eq);
+    var n = r.op_count || 0;
+    return {
+      uuid: r.account_uuid, name: r.account_name, icon: r.icon_sha256,
+      amount: amount, n: n, avg: n > 0 && !isNaN(amount) ? amount / n : NaN,
+    };
+  }
+
+  function w2CheckModel(main, before) {
+    var rows = main.categories.map(w2CheckRow);
+    var beforeMap = {};
+    if (before) before.categories.forEach(function (r) { beforeMap[r.account_uuid] = w2CheckRow(r); });
+    var seen = {};
+    rows.forEach(function (r) { seen[r.uuid] = true; });
+    if (before) {
+      before.categories.forEach(function (r) { // категория только прошлого периода
+        if (!seen[r.account_uuid] && (r.op_count || 0) > 0) {
+          var z = w2CheckRow(r);
+          rows.push({ uuid: z.uuid, name: z.name, icon: z.icon, amount: 0, n: 0, avg: NaN });
+        }
+      });
+    }
+    var sumF = 0;
+    var sumC = 0;
+    var both = 0;
+    rows.forEach(function (r) {
+      var b = beforeMap[r.uuid];
+      r.before = b || null;
+      r.reason = '';
+      if (!before) return;
+      if (r.n === 0 && b && b.n > 0) { r.reason = 'не было операций'; return; }
+      if (!b || b.n === 0) { r.reason = r.n > 0 ? 'новая' : ''; return; }
+      if (isNaN(r.amount) || isNaN(b.amount)) { r.reason = 'мало данных'; return; }
+      r.freq = (r.n - b.n) * b.avg;
+      r.chk = r.n * (r.avg - b.avg);
+      sumF += r.freq;
+      sumC += r.chk;
+      both++;
+      if (r.n < W2_REASON_MIN_OPS || b.n < W2_REASON_MIN_OPS) { r.reason = 'мало данных'; return; }
+      r.reason = Math.abs(r.freq) >= Math.abs(r.chk) ? (r.freq > 0 ? 'чаще' : 'реже') : (r.chk > 0 ? 'дороже' : 'дешевле');
+    });
+    rows.sort(function (a, b) {
+      var x = isNaN(a.amount) ? -Infinity : a.amount;
+      var y = isNaN(b.amount) ? -Infinity : b.amount;
+      return y - x;
+    });
+    function totals(rep) {
+      var ops = 0;
+      rep.categories.forEach(function (r) { ops += r.op_count || 0; });
+      var exp = w2Num(rep.total_eq) || 0;
+      return { exp: exp, ops: ops, avg: ops > 0 ? exp / ops : 0 };
+    }
+    return {
+      rows: rows, now: totals(main), before: before ? totals(before) : null,
+      sumF: sumF, sumC: sumC, both: both, compared: !!before,
+      incomplete: !!(main.incomplete || (before && before.incomplete)),
+    };
+  }
+
+  function w2CheckTilesHtml(m) {
+    var b = m.before;
+    function chip(now, bef) { return b ? kpiChipHtml(String(now), String(bef), 'down') : ''; }
+    return '<div class="kpi-grid check-kpis">' +
+      kpiTileHtml('Расход', w1Money(m.now.exp), chip(m.now.exp, b && b.exp), 'за период') +
+      kpiTileHtml('Операций', String(m.now.ops), chip(m.now.ops, b && b.ops), 'за период') +
+      kpiTileHtml('Средний чек', w1Money(m.now.avg), chip(m.now.avg, b && b.avg), 'расход / операций') +
+      '</div>';
+  }
+
+  function w2CheckSummaryHtml(m) {
+    if (!m.compared) {
+      return '<p class="sub">Выберите период сравнения на «Обзоре», чтобы увидеть, что растёт — частота или чек.</p>' +
+        '<button type="button" class="btn btn-secondary" data-w2-overview>К «Обзору»</button>';
+    }
+    if (!m.both) return '';
+    var total = m.sumF + m.sumC;
+    var head = Math.abs(total) < 0.01 ? 'Расход не изменился' :
+      'Расход ' + (total > 0 ? 'вырос' : 'снизился') + ' на ' + w1Money(Math.abs(total));
+    return '<p class="check-summary">' + head + ': из-за частоты ' + w2Signed(m.sumF) + ', из-за чека ' + w2Signed(m.sumC) + '</p>';
+  }
+
+  function w2CheckTableHtml(m) {
+    var cmpCols = m.compared;
+    var head = '<div class="w2-row w2-check-row' + (cmpCols ? ' w2-cmp' : '') + ' w2-head"><div>Категория</div>' +
+      '<div class="w2-num">Расход</div><div class="w2-num">Операций</div><div class="w2-num">Средний чек</div>' +
+      (cmpCols ? '<div class="w2-num">Было операций</div><div class="w2-num">Был чек</div><div class="w2-num">Главная причина</div>' : '') + '</div>';
+    var body = m.rows.map(function (r) {
+      var b = r.before;
+      var amt = isNaN(r.amount) ? '~' : w1Money(r.amount);
+      return '<div class="w2-row w2-check-row' + (cmpCols ? ' w2-cmp' : '') + ' w1-click" data-w1-cat="' + escapeHtml(r.uuid) + '">' +
+        '<div class="w2-name">' + categoryIconHtml(r.icon) + '<span>' + escapeHtml(r.name) + '</span></div>' +
+        '<div class="w2-num" data-l="Расход">' + amt + '</div>' +
+        '<div class="w2-num" data-l="Операций">' + r.n + '</div>' +
+        '<div class="w2-num" data-l="Средний чек">' + (isNaN(r.avg) ? '—' : w1Money(r.avg)) + '</div>' +
+        (cmpCols
+          ? '<div class="w2-num w2-sub" data-l="Было операций">' + (b ? b.n : 0) + '</div>' +
+            '<div class="w2-num w2-sub" data-l="Был чек">' + (b && !isNaN(b.avg) ? w1Money(b.avg) : '—') + '</div>' +
+            '<div class="w2-num w2-sub" data-l="Главная причина">' + escapeHtml(r.reason || '—') + '</div>'
+          : '') + '</div>';
+    }).join('');
+    return '<div class="w2-table">' + head + body + '</div>';
+  }
+
+  function renderCheck() {
+    var el = document.getElementById('check-body');
+    if (!el || !checkData) return;
+    var m = checkData;
+    if (!m.rows.length || !(m.now.exp > 0 || m.now.ops > 0)) {
+      el.innerHTML = '<p class="wallet-empty">Нет расходов за этот период.</p>';
+      return;
+    }
+    el.innerHTML = w2CheckTilesHtml(m) + w2CheckSummaryHtml(m) + w2CheckTableHtml(m) +
+      (m.incomplete ? '<div class="treemap-note">~ у части категорий не нашёлся курс — суммы занижены</div>' : '');
+  }
+
+  function refreshCheck() {
+    var el = document.getElementById('check-body');
+    if (!el) return;
+    el.innerHTML = '<p class="sub">Загрузка…</p>';
+    var token = ++w2Tokens.check;
+    var p = w1Period();
+    var cmp = w2Cmp(p);
+    // Основной запрос — тот же, что у «Структуры» (с cmp_*, если сравнение
+    // включено): один сетевой вызов на оба раздела.
+    var params = { from: p.from + 'T00:00:00', to: p.to + 'T23:59:59', eq_currency: p.eq };
+    if (cmp) {
+      params.cmp_from = cmp.from + 'T00:00:00';
+      params.cmp_to = cmp.to + 'T23:59:59';
+    }
+    var reqs = [fetchReport('expense-structure', params)];
+    if (cmp) {
+      reqs.push(fetchReport('expense-structure', { from: cmp.from + 'T00:00:00', to: cmp.to + 'T23:59:59', eq_currency: p.eq }));
+    }
+    Promise.all(reqs)
+      .then(function (res) {
+        if (token !== w2Tokens.check || !res[0] || (cmp && !res[1])) return;
+        checkData = w2CheckModel(res[0], cmp ? res[1] : null);
+        renderCheck();
+      })
+      .catch(function (err) {
+        if (token !== w2Tokens.check) return;
+        el.innerHTML = reportsErrorHtml('Не удалось загрузить средний чек и частоту: ' + err.message);
+      });
+  }
+
+  // --- «Категории по месяцам» ---------------------------------------------
+  // Тепловая карта: строка — категория (до 15 + «Остальные» + «Итого»),
+  // столбец — календарный месяц. Данные — серверный /expense-by-category-by-month
+  // (итоги категорий равны «Структуре»), в браузере только свёртка «Остальных».
+  function w2MonthHead(ms) { return MONTH_ABBR[parseInt(ms.slice(5, 7), 10) - 1] + ' ' + ms.slice(2, 4); }
+  function w2MonthLong(ms) { return RU_MONTH_FULL[parseInt(ms.slice(5, 7), 10) - 1] + ' ' + ms.slice(0, 4); }
+
+  function w2HeatModel(data) {
+    var months = data.months.map(function (m) { return m.slice(0, 10); });
+    var cats = data.categories.map(function (c) {
+      var cells = {};
+      var incomplete = false;
+      c.months.forEach(function (x) {
+        var k = x.month_start.slice(0, 10);
+        cells[k] = { v: w2Num(x.amount_eq), n: x.op_count || 0, inc: !!x.incomplete };
+        if (x.incomplete) incomplete = true;
+      });
+      return { uuid: c.account_uuid, name: c.account_name, icon: c.icon_sha256, total: w2Num(c.amount_eq), n: c.op_count || 0, cells: cells, inc: incomplete };
+    });
+    var top = cats.slice(0, W2_HEAT_ROWS);
+    var rest = cats.slice(W2_HEAT_ROWS);
+    function fold(list, name) {
+      var cells = {};
+      var total = 0;
+      var n = 0;
+      list.forEach(function (c) {
+        if (!isNaN(c.total)) total += c.total;
+        n += c.n;
+        Object.keys(c.cells).forEach(function (k) {
+          var x = c.cells[k];
+          var t = cells[k] || (cells[k] = { v: 0, n: 0, inc: false });
+          if (!isNaN(x.v)) t.v += x.v;
+          t.n += x.n;
+          if (x.inc) t.inc = true;
+        });
+      });
+      return { uuid: null, name: name, total: total, n: n, cells: cells };
+    }
+    var any = false;
+    data.categories.forEach(function (c) { if (c.months.length) any = true; });
+    return {
+      months: months, top: top,
+      restRow: rest.length ? fold(rest, 'Остальные') : null,
+      totalRow: fold(cats, 'Итого'),
+      grand: w2Num(data.total_eq) || 0,
+      any: any && data.categories.length > 0,
+      incomplete: cats.some(function (c) { return c.inc; }) || !!data.incomplete,
+    };
+  }
+
+  function w2HeatCellText(x) {
+    if (!x) return '';
+    if (isNaN(x.v)) return '~';
+    return (x.v < 0 ? '−' : '') + w1Short(Math.abs(x.v));
+  }
+
+  function w2HeatHint(name, ms, x) {
+    var pre = x.inc ? '~ ' : '';
+    var amt = isNaN(x.v) ? '~' : (x.v < 0 ? '−' : '') + w1MoneyPlain(Math.abs(x.v));
+    return name + ' · ' + w2MonthLong(ms) + ': ' + pre + amt + ' · ' + x.n + ' опер.';
+  }
+
+  function w2HeatTableHtml(m) {
+    var maxAll = 0;
+    m.top.forEach(function (c) {
+      Object.keys(c.cells).forEach(function (k) { if (c.cells[k].v > maxAll) maxAll = c.cells[k].v; });
+    });
+    var head = '<tr><th class="heat-name"></th>' + m.months.map(function (ms) {
+      return '<th class="heat-mh">' + escapeHtml(w2MonthHead(ms)) + '</th>';
+    }).join('') + '<th class="heat-mh heat-sum">За период</th></tr>';
+    var rowsHtml = m.top.map(function (c) {
+      var rowMax = 0;
+      Object.keys(c.cells).forEach(function (k) { if (c.cells[k].v > rowMax) rowMax = c.cells[k].v; });
+      var max = heatMode === 'row' ? rowMax : maxAll;
+      var tds = m.months.map(function (ms) {
+        var x = c.cells[ms];
+        if (!x) return '<td class="heat-cell heat-empty"></td>';
+        var lvl = isNaN(x.v) || x.v <= 0 ? 0 : w2Level(x.v, max);
+        var cls = 'heat-cell' + (x.v < 0 ? ' heat-neg' : lvl ? ' heat-l' + lvl : ' heat-l0');
+        var click = x.v > 0 ? ' w1-click" data-w2-heat="' + escapeHtml(c.uuid) + '|' + ms : '';
+        return '<td class="' + cls + click + '" data-hint="' + escapeHtml(w2HeatHint(c.name, ms, x)) + '">' + escapeHtml(w2HeatCellText(x)) + '</td>';
+      }).join('');
+      return '<tr><th class="heat-name w1-click" data-w1-cat="' + escapeHtml(c.uuid) + '" title="' + escapeHtml(c.name) + '">' +
+        categoryIconHtml(c.icon) + '<span>' + escapeHtml(c.name) + '</span></th>' + tds +
+        '<td class="heat-sum">' + (isNaN(c.total) ? '~' : w1Short(c.total)) + '</td></tr>';
+    }).join('');
+    function plainRow(row, cls) {
+      var tds = m.months.map(function (ms) {
+        var x = row.cells[ms];
+        return '<td class="heat-plain"' + (x ? ' data-hint="' + escapeHtml(w2HeatHint(row.name, ms, x)) + '"' : '') + '>' + escapeHtml(w2HeatCellText(x)) + '</td>';
+      }).join('');
+      return '<tr class="' + cls + '"><th class="heat-name"><span>' + escapeHtml(row.name) + '</span></th>' + tds +
+        '<td class="heat-sum">' + w1Short(row.total) + '</td></tr>';
+    }
+    if (m.restRow) rowsHtml += plainRow(m.restRow, 'heat-rest');
+    rowsHtml += plainRow(m.totalRow, 'heat-total');
+    var mode = '<label class="section-head-select heat-mode-label">Яркость<select id="heat-mode">' +
+      '<option value="all"' + (heatMode === 'all' ? ' selected' : '') + '>Общая</option>' +
+      '<option value="row"' + (heatMode === 'row' ? ' selected' : '') + '>По строке</option></select></label>';
+    return '<div class="heat-toolbar">' + mode + '</div>' +
+      '<div class="heat-scroll" id="heat-scroll"><table class="heat-table"><thead>' + head + '</thead><tbody>' + rowsHtml + '</tbody></table></div>';
+  }
+
+  function renderHeat() {
+    var el = document.getElementById('heat-body');
+    if (!el || !heatData) return;
+    var m = heatData;
+    if (!m.any) {
+      el.innerHTML = '<p class="wallet-empty">Нет расходов за этот период.</p>';
+      return;
+    }
+    el.innerHTML = w2HeatTableHtml(m) +
+      (m.incomplete ? '<div class="treemap-note">~ у части операций не нашёлся курс — суммы занижены</div>' : '');
+    heatScrollToEnd();
+  }
+
+  function heatScrollToEnd() {
+    var sc = document.getElementById('heat-scroll');
+    if (sc && sc.scrollWidth > 0) sc.scrollLeft = sc.scrollWidth;
+  }
+
+  function refreshHeat() {
+    var el = document.getElementById('heat-body');
+    if (!el) return;
+    el.innerHTML = '<p class="sub">Загрузка…</p>';
+    var token = ++w2Tokens.heat;
+    var p = w1Period();
+    fetchReport('expense-by-category-by-month', { from: p.from + 'T00:00:00', to: p.to + 'T23:59:59', eq_currency: p.eq })
+      .then(function (data) {
+        if (token !== w2Tokens.heat || !data) return;
+        heatData = w2HeatModel(data);
+        renderHeat();
+      })
+      .catch(function (err) {
+        if (token !== w2Tokens.heat) return;
+        el.innerHTML = reportsErrorHtml('Не удалось загрузить расход по месяцам: ' + err.message);
+      });
+  }
+
+  // --- «Ритм недели» -------------------------------------------------------
+  // Матрица «категория × день недели» из операций периода (те же помощники и
+  // исключение ног Transfer, что у «Календаря»). «В среднем за день» делит
+  // сумму на число таких дней недели в периоде (до сегодня): пять суббот и
+  // четыре воскресенья иначе систематически завышают субботу.
+  function w2RhythmModel(data, period) {
+    var today = w1Today();
+    var last = period.to < today ? period.to : today;
+    var dowCount = [0, 0, 0, 0, 0, 0, 0];
+    if (last >= period.from) {
+      var span = w1DaysBetween(period.from, last) + 1;
+      for (var i = 0; i < span; i++) dowCount[w1Dow(w1AddDays(period.from, i))]++;
+    }
+    var cats = {};
+    var order = [];
+    var all = { cells: [], total: 0 };
+    for (var d = 0; d < 7; d++) all.cells.push({ v: 0, n: 0 });
+    data.items.forEach(function (it) {
+      if (!(it.eq !== 0)) return;
+      var dow = w1Dow(it.day);
+      var key = it.row.category_uuid || it.row.category_name || '—';
+      var c = cats[key];
+      if (!c) {
+        c = cats[key] = { uuid: it.row.category_uuid || null, name: it.row.category_name || '—', icon: it.row.icon_sha256, cells: [], total: 0 };
+        for (var k = 0; k < 7; k++) c.cells.push({ v: 0, n: 0 });
+        order.push(c);
+      }
+      c.cells[dow].v += it.eq;
+      c.cells[dow].n++;
+      c.total += it.eq;
+      all.cells[dow].v += it.eq;
+      all.cells[dow].n++;
+      all.total += it.eq;
+    });
+    order.sort(function (a, b) { return b.total - a.total; });
+    var top = order.slice(0, W2_RHYTHM_ROWS);
+    var restRow = null;
+    if (order.length > W2_RHYTHM_ROWS) {
+      restRow = { uuid: null, name: 'Остальные', icon: '', cells: [], total: 0 };
+      for (var q = 0; q < 7; q++) restRow.cells.push({ v: 0, n: 0 });
+      order.slice(W2_RHYTHM_ROWS).forEach(function (c) {
+        for (var z = 0; z < 7; z++) { restRow.cells[z].v += c.cells[z].v; restRow.cells[z].n += c.cells[z].n; }
+        restRow.total += c.total;
+      });
+    }
+    return { dowCount: dowCount, all: all, top: top, restRow: restRow, total: all.total, missing: data.missing };
+  }
+
+  // Значение ячейки в выбранном режиме: NaN — «—» (таких дней в периоде нет).
+  function w2RhythmValue(cell, dow, m) {
+    if (rhythmMode === 'total') return cell.v;
+    return m.dowCount[dow] > 0 ? cell.v / m.dowCount[dow] : NaN;
+  }
+
+  function w2RhythmHint(name, dow, cell, m) {
+    var v = w2RhythmValue(cell, dow, m);
+    return name + ', ' + W2_DAY_NAMES[dow] + ': ' + (isNaN(v) ? '—' : w1MoneyPlain(v)) +
+      ' (' + cell.n + ' опер.; таких дней в периоде: ' + m.dowCount[dow] + ')';
+  }
+
+  function w2RhythmHtml(m) {
+    var rows = m.top.slice();
+    if (m.restRow) rows.push(m.restRow);
+    var max = 0;
+    rows.forEach(function (r) {
+      for (var d = 0; d < 7; d++) { var v = w2RhythmValue(r.cells[d], d, m); if (v > max) max = v; }
+    });
+    var allVals = [];
+    var allMax = 0;
+    for (var d = 0; d < 7; d++) {
+      var v = w2RhythmValue(m.all.cells[d], d, m);
+      allVals.push(v);
+      if (v > allMax) allMax = v;
+    }
+    // Подпись — по среднему за день независимо от режима показа.
+    var bestDow = -1;
+    var bestAvg = 0;
+    for (var e = 0; e < 7; e++) {
+      if (m.dowCount[e] > 0) {
+        var a = m.all.cells[e].v / m.dowCount[e];
+        if (a > bestAvg) { bestAvg = a; bestDow = e; }
+      }
+    }
+    var headline = bestDow >= 0
+      ? '<p class="rhythm-headline">Больше всего тратите по ' + W2_DAY_DATIVE[bestDow] + ' — ' + w1Money(bestAvg) + ' в среднем</p>' : '';
+    var mode = '<label class="section-head-select heat-mode-label">Показывать<select id="rhythm-mode">' +
+      '<option value="avg"' + (rhythmMode === 'avg' ? ' selected' : '') + '>В среднем за день</option>' +
+      '<option value="total"' + (rhythmMode === 'total' ? ' selected' : '') + '>Всего</option></select></label>';
+    var head = '<div class="rh-row rh-head"><div></div>' + WEEKDAY_ABBR.map(function (n) { return '<div>' + n + '</div>'; }).join('') + '</div>';
+    var allRow = '<div class="rh-row rh-all"><div class="rh-name">Все категории</div>' + allVals.map(function (v, dow) {
+      var cell = m.all.cells[dow];
+      var h = isNaN(v) || !(allMax > 0) ? 0 : Math.max(4, Math.round((v / allMax) * 100));
+      return '<div class="rh-allcell"' + (cell.n ? ' data-hint="' + escapeHtml(w2RhythmHint('Все категории', dow, cell, m)) + '"' : '') + '>' +
+        '<div class="rh-bar" style="height:' + h + '%"></div><div class="rh-allval">' + (isNaN(v) ? '—' : (v > 0 ? w1Short(v) : '')) + '</div></div>';
+    }).join('') + '</div>';
+    var body = rows.map(function (r) {
+      var cells = r.cells.map(function (cell, dow) {
+        var v = w2RhythmValue(cell, dow, m);
+        if (isNaN(v)) return '<div class="rh-cell rh-na">—</div>';
+        if (!(cell.v > 0)) return '<div class="rh-cell"></div>';
+        return '<div class="rh-cell rh-l' + w2Level(v, max) + '" data-hint="' + escapeHtml(w2RhythmHint(r.name, dow, cell, m)) + '">' + escapeHtml(w1Short(v)) + '</div>';
+      }).join('');
+      var nm = r.uuid
+        ? '<div class="rh-name w1-click" data-w1-cat="' + escapeHtml(r.uuid) + '" title="' + escapeHtml(r.name) + '">' + escapeHtml(r.name) + '</div>'
+        : '<div class="rh-name">' + escapeHtml(r.name) + '</div>';
+      return '<div class="rh-row">' + nm + cells + '</div>';
+    }).join('');
+    return headline + '<div class="heat-toolbar">' + mode + '</div><div class="rh-matrix">' + head + allRow + body + '</div>';
+  }
+
+  function renderRhythm() {
+    var el = document.getElementById('rhythm-body');
+    if (!el || !rhythmData) return;
+    var m = rhythmData;
+    if (!(m.total > 0)) {
+      el.innerHTML = '<p class="wallet-empty">Нет расходов за этот период.</p>' +
+        w1Missing(m.missing, '~ у части операций не нашёлся курс — суммы занижены');
+      return;
+    }
+    el.innerHTML = w2RhythmHtml(m) + w1Missing(m.missing, '~ у части операций не нашёлся курс — суммы занижены');
+  }
+
+  function refreshRhythm() {
+    var el = document.getElementById('rhythm-body');
+    if (!el) return;
+    el.innerHTML = '<p class="sub">Загрузка…</p>';
+    var token = ++w2Tokens.rhythm;
+    var p = w1Period();
+    w1LoadPeriodExpenses(p)
+      .then(function (data) {
+        if (token !== w2Tokens.rhythm || !data) return;
+        rhythmData = w2RhythmModel(data, p);
+        renderRhythm();
+      })
+      .catch(function (err) {
+        if (token !== w2Tokens.rhythm) return;
+        el.innerHTML = reportsErrorHtml('Не удалось загрузить ритм недели: ' + err.message);
       });
   }
 
@@ -11051,17 +12592,19 @@
     { group: 'Куда уходит', items: [
         ['struct', 'Структура расходов', true],
         ['cats', 'Категории во времени', true],
-        ['places', 'Места и подписки', false],
+        ['heat', 'Категории по месяцам', true],
+        ['flow', 'Поток денег', true],
+        ['top', 'Крупнейшие траты', true],
     ] },
     { group: 'Когда', items: [
-        ['cal', 'Календарь трат', false],
-        ['rhythm', 'Ритм недели', false],
-        ['pace', 'Темп месяца', false],
+        ['cal', 'Календарь трат', true],
+        ['rhythm', 'Ритм недели', true],
+        ['pace', 'Темп месяца', true],
     ] },
     { group: 'Насколько изменилось', items: [
         ['dyn', 'Динамика', true],
-        ['change', 'Что изменилось', false],
-        ['check', 'Средний чек и частота', false],
+        ['change', 'Что изменилось', true],
+        ['check', 'Средний чек и частота', true],
     ] },
     { group: 'Кошелёк', items: [
         ['wal', 'Кошельки и остатки', true],
@@ -11081,7 +12624,7 @@
   // parseReportsHash (что можно восстановить из hash при F5). Раньше это
   // был буквальный литерал в обоих местах — вынесен один раз, чтобы
   // добавление вкладки не значило править два места по отдельности.
-  var REPORTS_BUILT_VIEWS = ['over', 'ops', 'struct', 'dyn', 'cats', 'wal', 'cap', 'cur', 'acc', 'icons', 'ai', 'docs'];
+  var REPORTS_BUILT_VIEWS = ['over', 'ops', 'struct', 'dyn', 'cats', 'heat', 'flow', 'top', 'cal', 'rhythm', 'pace', 'change', 'check', 'wal', 'cap', 'cur', 'acc', 'icons', 'ai', 'docs'];
 
   // Нижняя панель вкладок мобильной раскладки (по прямому запросу — "меню
   // неудобное: открыл — занимает много места, надо прятать ещё одним нажатием").
@@ -11125,6 +12668,14 @@
     struct: ['Структура расходов', 'Доли категорий в расходе за период и сдвиг долей'],
     dyn: ['Динамика', 'Расход и доход период за периодом, выбранный бакет — по категориям'],
     cats: ['Категории во времени', 'Крупнейшие категории расхода — тренд по выбранному периоду'],
+    heat: ['Категории по месяцам', 'Какие категории растут и в какие месяцы расход вспыхивает'],
+    rhythm: ['Ритм недели', 'В какие дни недели и на что уходят деньги'],
+    change: ['Что изменилось', 'Из чего сложилась разница расхода между периодами'],
+    check: ['Средний чек и частота', 'Расход — это сколько раз и на какую сумму: что растёт, частота или чек'],
+    flow: ['Поток денег', 'Откуда пришли деньги периода, куда ушли и сколько осталось'],
+    top: ['Крупнейшие траты', 'Самые крупные операции расхода периода'],
+    cal: ['Календарь трат', 'Расход по дням: где траты копились и где их не было'],
+    pace: ['Темп месяца', 'Укладывается ли месяц в обычный расход'],
     wal: ['Кошельки и остатки', 'Где лежат деньги: остаток каждого счёта, обороты за период и валюты'],
     cap: ['Капитал', 'Во что вложены деньги и как менялась оценка'],
     cur: ['Курсы валют', 'Валютные пары и история их курса — добавление, изменение и удаление вручную'],
@@ -11378,6 +12929,10 @@
     // вкладка была скрыта (hidden -> display:none), ширина читалась бы как 0.
     // Пересчитываем именно в момент, когда контейнер становится видимым.
     if (view === 'struct') renderTreemapIfVisible();
+    // Календарь трат открывается прокрученным к свежим неделям — scrollWidth у
+    // скрытой вкладки равен 0, поэтому прокрутка делается при показе.
+    if (view === 'cal') calScrollToEnd();
+    if (view === 'heat') heatScrollToEnd(); // то же для карты по месяцам
     // Импорты: зашли на "ИИ" — список сразу свежий и опрос раз в 5 с, ушли —
     // опрос реже (только ради метки), см. stSchedulePoll.
     if (enteringAi) stLoadImports();
@@ -11729,6 +13284,7 @@
       // просто просила выбрать сравнение — вниз, под то, что уже видно сразу.
       '<section class="report-section">' +
       '<div class="section-head"><h2>Что изменилось сильнее всего</h2>' +
+      '<button type="button" class="link-btn" id="overview-all-changes" hidden>Все изменения →</button>' +
       '<label class="section-head-select">Сравнить с<select id="structure-cmp-mode">' +
       '<option value="none">Без сравнения</option>' +
       '<option value="prev">Предыдущим периодом</option>' +
@@ -11791,6 +13347,32 @@
       '<div class="wallet-search-row"><input type="text" id="cats-search" placeholder="Найти категорию"></div>' +
       '<div class="cats-cards-grid" id="cats-cards"><p class="sub">Загрузка…</p></div>' +
       '</section>' +
+      '</div>' +
+      // Первая волна новых отчётов (reports-flow-and-rhythm): «Поток денег»,
+      // «Крупнейшие траты», «Календарь трат», «Темп месяца».
+      '<div id="view-flow" hidden>' +
+      '<section class="report-section"><div id="flow-body"><p class="sub">Загрузка…</p></div></section>' +
+      '</div>' +
+      '<div id="view-top" hidden>' +
+      '<section class="report-section"><div id="top-body"><p class="sub">Загрузка…</p></div></section>' +
+      '</div>' +
+      '<div id="view-cal" hidden>' +
+      '<section class="report-section"><div id="cal-body"><p class="sub">Загрузка…</p></div></section>' +
+      '</div>' +
+      '<div id="view-pace" hidden>' +
+      '<section class="report-section"><div id="pace-body"><p class="sub">Загрузка…</p></div></section>' +
+      '</div>' +
+      '<div id="view-heat" hidden>' +
+      '<section class="report-section"><div id="heat-body"><p class="sub">Загрузка…</p></div></section>' +
+      '</div>' +
+      '<div id="view-rhythm" hidden>' +
+      '<section class="report-section"><div id="rhythm-body"><p class="sub">Загрузка…</p></div></section>' +
+      '</div>' +
+      '<div id="view-change" hidden>' +
+      '<section class="report-section"><div id="change-body"><p class="sub">Загрузка…</p></div></section>' +
+      '</div>' +
+      '<div id="view-check" hidden>' +
+      '<section class="report-section"><div id="check-body"><p class="sub">Загрузка…</p></div></section>' +
       '</div>' +
       '<div id="view-wal" hidden>' +
       '<div class="kpi-grid" id="wallet-kpis"><p class="sub">Загрузка…</p></div>' +
@@ -11923,6 +13505,8 @@
     wireOpDialog();
     wireOpsInfiniteScroll();
     wireCatsEvents();
+    wireWave1Events();
+    wireWave2Events();
     wireWalletEvents();
     wireCapitalEvents();
     wireCurEvents();
@@ -11984,6 +13568,10 @@
     document.getElementById('overview-struct-link').addEventListener('click', function () {
       pushReportsHistory();
       switchReportsView('struct');
+    });
+    document.getElementById('overview-all-changes').addEventListener('click', function () {
+      pushReportsHistory();
+      switchReportsView('change');
     });
     document.getElementById('overview-dyn-link').addEventListener('click', function () {
       pushReportsHistory();
