@@ -959,6 +959,8 @@ tr.device-current { background: var(--sand2); }
 /* Быстрый фильтр (по прямому запросу — "и по валюте фильтрует", например
    EUR) — тот же инпут, что и .ops-search-row у "Списка операций". */
 .wallet-search-row { margin-bottom: 12px; }
+.wallet-hide-arch { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 13px; color: var(--ink4); cursor: pointer; width: fit-content; }
+.wallet-search-row .wallet-hide-arch input { width: auto; height: auto; margin: 0; accent-color: var(--acc); }
 .wallet-search-row input {
   width: 100%; box-sizing: border-box; height: 40px; border-radius: 999px; border: 1.5px solid var(--l14);
   background: var(--bg); padding: 0 16px; font-family: inherit; font-size: 14px; color: var(--ink); outline: none;
