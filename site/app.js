@@ -12324,7 +12324,9 @@
     if (r.match === 'imported' && r.group === 'imported') return 'уже импортировано из выписки раньше';
     if ((r.group === 'possible_duplicate' || r.group === 'exists') && r.match_candidates && r.match_candidates.length) {
       return 'похоже на: ' + r.match_candidates.map(function (c) {
-        return formatDate(c.date) + ' ' + groupThousands(r.amount) + ' ' + stSymbol(d);
+        // Категория внесённой операции — по ней видно, дубль это или другая трата.
+        return formatDate(c.date) + ' ' + groupThousands(r.amount) + ' ' + stSymbol(d) +
+          (c.category_name ? ' · ' + c.category_name : '');
       }).join('; ');
     }
     if (r.group === 'exists') return 'отмечено как дубль';
