@@ -295,6 +295,43 @@ tr.device-current { background: var(--sand2); }
   font-size: 12.5px; color: var(--ink4); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 
+/* Единый выбор «пилюля» (app.js::pillPickerHtml) — по прямому запросу везде,
+   где выбирают из списка: иконка категории/кошелька в строке, список под
+   пилюлей, свой SVG-шеврон (стрелка нативного <select> стояла криво). Значение
+   — в скрытом input под тем же id, что был у <select>. */
+.pill-picker { position: relative; display: inline-block; min-width: 0; max-width: 100%; }
+.ai-field .pill-picker { display: block; width: 100%; }
+.pill-picker-btn {
+  display: flex; align-items: center; gap: 10px; width: 100%; height: 40px; box-sizing: border-box;
+  padding: 0 14px 0 8px; border: 1.5px solid var(--l14); border-radius: 999px; background: var(--bg);
+  color: var(--ink); font-family: inherit; font-size: 14px; font-weight: 500; text-align: left; cursor: pointer; outline: none;
+}
+.pill-picker-btn:hover { background: var(--sand2); }
+.pill-picker-btn:focus-visible, .pill-picker.open .pill-picker-btn { border-color: var(--acc); }
+.pill-picker-display { display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0; }
+.pill-picker-display:not(:has(.pill-picker-icon)) { padding-left: 6px; }
+.pill-picker-placeholder { color: var(--ink4); }
+.pill-picker-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pill-picker-sub { flex: none; font-size: 12.5px; font-weight: 600; color: var(--ink4); }
+.pill-picker-icon { width: 24px; height: 24px; background-size: 18px; }
+.pill-picker-icon-gap { flex: none; width: 24px; height: 24px; }
+/* display:block + flex-центрирование — стрелка ровно по оси текста. */
+.pill-picker-arrow { display: block; flex: none; margin-left: auto; color: var(--ink4); transition: transform .15s; }
+.pill-picker.open .pill-picker-arrow { transform: rotate(180deg); }
+.pill-picker-list {
+  position: absolute; top: calc(100% + 6px); left: 0; z-index: 40; min-width: 100%; width: max-content;
+  max-width: min(360px, 88vw); max-height: 280px; overflow-y: auto; box-sizing: border-box;
+  background: var(--surf); border: 1px solid var(--l14); border-radius: 14px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, .16); padding: 6px;
+}
+.pill-picker-list[hidden] { display: none; }
+.pill-picker-row { display: flex; align-items: center; padding: 6px 10px; border-radius: 10px; cursor: pointer; outline: none; color: var(--ink); font-size: 14px; }
+.pill-picker-content { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.pill-picker-row:hover, .pill-picker-row:focus-visible { background: var(--sand2); }
+.pill-picker-row.active { background: var(--sand3); font-weight: 700; }
+/* Список раскрывается поверх формы «+ Операция»: без этого <dialog> обрезал бы его по краю. */
+.op-dialog { overflow: visible; }
+
 /* "Структура расходов" (app.js::renderStructureResult) — полоса доли под
    именем категории в table.reports-table и цвет сдвига доли (Δ п.п.)
    период-к-периоду. */
@@ -1520,7 +1557,7 @@ tr.device-current { background: var(--sand2); }
     width: 100vw; max-width: none; height: 100vh; height: 100dvh; max-height: none;
     margin: 0; border-radius: 0; overflow-y: auto;
   }
-  .op-dialog .ai-field input, .op-dialog .ai-field select { font-size: 16px; }
+  .op-dialog .ai-field input, .op-dialog .ai-field select, .op-dialog .pill-picker-btn { font-size: 16px; }
   .op-dialog .ai-card-grid { grid-template-columns: 1fr; }
   .op-dialog .ai-datetime-row { flex-direction: row; }
   .op-dialog .ai-card-actions .btn { flex: 1; justify-content: center; text-align: center; }
@@ -1975,7 +2012,7 @@ body.chat-available #version-badge { right: 88px; }
 
 /* Темп месяца */
 .pace-toolbar { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; font-size: 13px; color: var(--ink4); }
-.pace-toolbar select { max-width: 60%; }
+.pace-toolbar .pill-picker { max-width: 60%; min-width: 200px; }
 .struct-pace { margin-left: auto; white-space: nowrap; padding-left: 8px; }
 .pace-month { font-size: 13px; color: var(--ink4); margin-bottom: 10px; }
 .pace-kpis { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }

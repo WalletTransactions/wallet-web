@@ -196,7 +196,21 @@ async function seedLedger(context, opts) {
   return seed;
 }
 
+// Выбор «пилюля» (pillPickerHtml в app.js) вместо <select>: открыть список и
+// кликнуть строку; подписи строк — без самой кнопки.
+async function pillSelect(page, id, value) {
+  await page.locator('#' + id + '-btn').click();
+  await page.locator('#' + id + '-picker .pill-picker-row[data-value="' + value + '"]').click();
+}
+
+async function pillLabels(page, id) {
+  const rows = page.locator('#' + id + '-picker .pill-picker-row .pill-picker-text');
+  return (await rows.allTextContents()).map((s) => s.trim());
+}
+
 module.exports = {
+  pillSelect,
+  pillLabels,
   VIEWPORTS,
   uuid,
   start,

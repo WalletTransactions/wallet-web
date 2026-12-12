@@ -534,7 +534,7 @@ test('темп по категории: обычный заход — все к�
   assert.strictEqual(await page.locator('#pace-cat').inputValue(), '');
   assert.match(text, /Потрачено[\s\S]*28 000/); // 25 000 + 3 000
   assert.doesNotMatch(text, /В среднем за месяц/);
-  await page.locator('#pace-cat').selectOption(cat(2));
+  await lib.pillSelect(page, 'pace-cat', cat(2));
   text = await bodyText(page, 'pace-body');
   assert.match(text, /Потрачено[\s\S]*3 000/);
   assert.match(text, /В среднем за месяц[\s\S]*9 000/);
