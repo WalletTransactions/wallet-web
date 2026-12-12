@@ -187,7 +187,7 @@ test('смена «Сравнить с» перезагружает «Что и�
   const { page, log } = await open('over', '2026-09-01', '2026-09-30');
   await bodyText(page, 'change-body');
   assert.strictEqual(log.filter((r) => r.path === 'moves').length, 0);
-  await page.locator('#structure-cmp-mode').selectOption('year');
+  await lib.pillSelect(page, 'structure-cmp-mode', 'year');
   await page.waitForFunction(() => document.getElementById('change-body').textContent.indexOf('Не из чего сравнивать') >= 0);
   assert.ok(log.some((r) => r.path === 'moves' && r.limit === '20'), 'запрос biggest-moves с limit=20');
   assert.ok(log.some((r) => r.path === 'structure' && r.from.startsWith('2025')), 'второй expense-structure за период сравнения');
@@ -412,7 +412,7 @@ test('карта: подсказка ячейки, режим «По строк�
 
   const small = page.locator('.heat-table tbody tr', { hasText: 'Кат15' }).locator('td[data-w2-heat$="|2026-06-01"]');
   assert.doesNotMatch(await small.getAttribute('class'), /heat-l5/, 'в режиме «Общая» небольшая категория не максимальна');
-  await page.locator('#heat-mode').selectOption('row');
+  await lib.pillSelect(page, 'heat-mode', 'row');
   const small2 = page.locator('.heat-table tbody tr', { hasText: 'Кат15' }).locator('td[data-w2-heat$="|2026-06-01"]');
   assert.match(await small2.getAttribute('class'), /heat-l5/, 'в режиме «По строке» максимум строки — самый яркий');
   assert.strictEqual(await page.locator('#heat-mode').inputValue(), 'row');
@@ -486,7 +486,7 @@ test('ритм: «Всего» одинаково, «В среднем за де
   assert.match(norm(await allRow.nth(6).getAttribute('data-hint')), /воскресенье: 2 500 (?:\$|USD) \(4 опер\.; таких дней в периоде: 4\)/);
   assert.doesNotMatch(text, /Transfer/);
 
-  await page.locator('#rhythm-mode').selectOption('total');
+  await lib.pillSelect(page, 'rhythm-mode', 'total');
   const cafeSat = page.locator('.rh-row', { has: page.locator('.rh-name', { hasText: 'Кафе' }) }).locator('.rh-cell').nth(5);
   assert.strictEqual(norm(await cafeSat.getAttribute('data-hint')).replace('USD', '$'), 'Кафе, суббота: 10 000 $ (12 опер.; таких дней в периоде: 5)');
   assert.strictEqual(await page.locator('#rhythm-mode').inputValue(), 'total');

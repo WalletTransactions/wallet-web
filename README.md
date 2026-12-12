@@ -272,10 +272,18 @@ category/wallet по стороне проводки и их `NULL` у `transfer
 `<input id="<id>">`: код вокруг читает `.value` и слушает `change` как у
 `<select>`; кнопка — `#<id>-btn`, строки — `.pill-picker-row[data-value]`.
 Один набор обработчиков на `document` (клик, ↑/↓, Enter/пробел, Esc — Esc
-закрывает только список, форму «+ Операция» не трогает). Подключены «Темп
-месяца» (`pace-cat`) и «+ Операция» (`op-wallet`, `op-category`). Валютный
-пикер (`.currency-picker`) и остальные `<select>` пока прежние — новые выборы
-делать только через `pillPickerHtml`. В e2e — `lib.pillSelect`/`lib.pillLabels`.
+закрывает только список, форму «+ Операция» не трогает). Нативных `<select>` в
+интерфейсе не осталось: все выборы идут через `pillPickerHtml` (свои `items`) или
+`pillSelectHtml(id, '<option>…', opts)` (готовые `<option>`/`<optgroup>`; иконка
+и код валюты — `data-icon`/`data-sub` у `<option>`). Программно — `pillPickerSetValue`
+(вместо `select.value = …`), `pillPickerSetOptions` (вместо `innerHTML` у select; скрытый
+input остаётся тем же узлом, слушатели не теряются), `pillPickerText`. Список
+раскрывается `position: fixed` (его не обрезают таблица выписок и `<dialog>`; при
+нехватке места снизу — вверх; поправка на предка с `transform`), прокрутка страницы
+его закрывает, поэтому внутри списка прокручиваем вручную, не `scrollIntoView`.
+`opts`: `compact` (строка таблицы выписки), `invalid`, `disabled`, `ariaLabel`, `attrs`.
+Исключения — пикеры валют (`.currency-picker`, свой список с флагом и названием) и
+`<datalist>` формы валюты (подсказка при вводе). В e2e — `lib.pillSelect`/`lib.pillLabels`.
 
 ### «Список операций» → «+ Операция» (`opOpen`/`opSave`/`wireOpDialog`, add-manual-operation)
 

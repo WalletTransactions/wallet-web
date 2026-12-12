@@ -274,7 +274,7 @@ test('крупнейшие: порядок, доля, сводка, без но�
   assert.match(await page.locator('.top-comment').nth(0).innerText(), /наушники/);
 
   const before = opsRequests.length;
-  await page.locator('#top-limit').selectOption('50');
+  await lib.pillSelect(page, 'top-limit', '50');
   assert.strictEqual(opsRequests.length, before, 'смена «Показать» не шлёт запросов');
 
   await page.locator('.top-row:not(.top-row-head)').first().click();
