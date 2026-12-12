@@ -12169,6 +12169,7 @@
       timer: null,
       q: '',
       groups: { ready: true, needs_category: true, possible_duplicate: true, check: true },
+      sort: { key: 'date', dir: 1 },
       selected: {},
       limit: ST_PAGE,
       saving: {},
@@ -12249,13 +12250,36 @@
       if (!q) return true;
       return (r.description || '').toLowerCase().indexOf(q) >= 0 || (r.comment || '').toLowerCase().indexOf(q) >= 0;
     });
-    // Группы — в порядке чипов, внутри группы — по дате (стабильно).
-    return rows.map(function (r, i) { return { r: r, i: i }; }).sort(function (a, b) {
-      var g = stGroupIndex(a.r.group) - stGroupIndex(b.r.group);
-      if (g) return g;
-      if (a.r.date !== b.r.date) return a.r.date < b.r.date ? -1 : 1;
+    // Порядок как в выписке: по дате (по умолчанию) или по колонке, выбранной
+    // кликом по заголовку. Группы — это фильтр-чипы, порядок строк они не
+    // задают. Равные значения — в порядке ответа сервера (стабильно).
+    var s = d.sort || { key: 'date', dir: 1 };
+    function val(r) {
+      if (s.key === 'amount') return parseFloat(r.amount) || 0;
+      if (s.key === 'description') return (r.description || '').toLowerCase();
+      return r.date || '';
+    }
+    return rows.map(function (r, i) { return { r: r, i: i, v: val(r) }; }).sort(function (a, b) {
+      if (a.v !== b.v) return (a.v < b.v ? -1 : 1) * s.dir;
       return a.i - b.i;
     }).map(function (x) { return x.r; });
+  }
+
+  // Стрелка и aria-sort у заголовков колонок по текущей сортировке.
+  function stRenderSortHead() {
+    var d = stDetail;
+    var head = document.querySelector('.st-head');
+    if (!d || !head) return;
+    Array.prototype.forEach.call(head.querySelectorAll('[data-sort]'), function (b) {
+      var on = b.getAttribute('data-sort') === d.sort.key;
+      b.setAttribute('aria-sort', on ? (d.sort.dir > 0 ? 'ascending' : 'descending') : 'none');
+      b.querySelector('.st-sort-arrow').textContent = on ? (d.sort.dir > 0 ? '↑' : '↓') : '';
+    });
+  }
+
+  function stSortBtn(key, label) {
+    return '<button type="button" class="st-sort" data-sort="' + key + '" aria-sort="none">' + label +
+      '<span class="st-sort-arrow" aria-hidden="true"></span></button>';
   }
 
   function stVisibleUnparsed(d) {
@@ -12438,13 +12462,16 @@
       '<div class="st-table" role="table">' +
       '<div class="st-row st-head" role="row">' +
       '<span class="st-c-check"><input type="checkbox" id="st-select-all" aria-label="Выбрать все видимые"></span>' +
-      '<span class="st-c-date">Дата</span><span class="st-c-desc">Описание</span><span class="st-c-amount">Сумма</span>' +
+      '<span class="st-c-date">' + stSortBtn('date', 'Дата') + '</span>' +
+      '<span class="st-c-desc">' + stSortBtn('description', 'Описание') + '</span>' +
+      '<span class="st-c-amount">' + stSortBtn('amount', 'Сумма') + '</span>' +
       '<span class="st-c-cat">Категория</span><span class="st-c-act"></span>' +
       '</div>' +
       '<div id="st-rows"></div>' +
       '</div>' +
       '<div class="st-footbar" id="st-footbar"></div>';
     d.rendered = null;
+    stRenderSortHead();
     stRenderChips();
     stRenderRows();
     stRenderFoot();
@@ -12785,6 +12812,15 @@
         d.groups[g] = !d.groups[g];
         d.limit = ST_PAGE;
         stRenderChips();
+        stRenderRows(true);
+        return;
+      }
+      if (t.hasAttribute('data-sort')) {
+        var key = t.getAttribute('data-sort');
+        // Повторный клик по той же колонке — другое направление.
+        d.sort = { key: key, dir: d.sort.key === key ? -d.sort.dir : 1 };
+        d.limit = ST_PAGE;
+        stRenderSortHead();
         stRenderRows(true);
         return;
       }
