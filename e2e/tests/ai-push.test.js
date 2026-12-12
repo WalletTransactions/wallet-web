@@ -46,8 +46,8 @@ async function openManualCard(page) {
   await page.locator('#ai-manual-btn').click();
   await page.locator('#ai-amount').waitFor();
   await page.locator('#ai-amount').fill('100');
-  await page.locator('#ai-wallet').selectOption(seed.wallet.uuid);
-  await page.locator('#ai-category').selectOption(seed.expense.uuid);
+  await lib.pillSelect(page, 'ai-wallet', seed.wallet.uuid);
+  await lib.pillSelect(page, 'ai-category', seed.expense.uuid);
 }
 
 test('device_required: один /auth/refresh и повтор с тем же batch_id', async (t) => {

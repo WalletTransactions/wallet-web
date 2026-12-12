@@ -577,7 +577,7 @@
     app.innerHTML =
       '<h1>Пользователи</h1>' +
       '<p class="sub">Всего: ' + users.length + '. Клик по заголовку столбца сортирует таблицу.</p>' +
-      '<label class="users-sort-mobile">Сортировать: <select id="users-sort">' + sortOptions + '</select></label>' +
+      '<div class="users-sort-mobile"><span>Сортировать:</span>' + pillSelectHtml('users-sort', sortOptions) + '</div>' +
       '<div class="users-table-wrap users-cards-wrap">' +
       '<table class="users" id="users-table">' +
       '<thead><tr>' + headers + '</tr></thead>' +
@@ -861,15 +861,14 @@
     var slot = document.getElementById('icons-others-user');
     if (!slot) return;
     slot.innerHTML =
-      '<label class="cur-field">Пользователь<select id="icons-user-select">' +
-      '<option value="">— выбрать пользователя —</option>' +
-      iconsUsers
-        .map(function (u) {
-          return '<option value="' + escapeHtml(u.id) + '"' + (u.id === iconsOtherUserId ? ' selected' : '') + '>' +
-            escapeHtml(u.email) + '</option>';
-        })
-        .join('') +
-      '</select></label>';
+      '<div class="cur-field"><span>Пользователь</span>' + pillSelectHtml('icons-user-select',
+        '<option value="">— выбрать пользователя —</option>' +
+        iconsUsers
+          .map(function (u) {
+            return '<option value="' + escapeHtml(u.id) + '"' + (u.id === iconsOtherUserId ? ' selected' : '') + '>' +
+              escapeHtml(u.email) + '</option>';
+          })
+          .join('')) + '</div>';
     document.getElementById('icons-user-select').addEventListener('change', function (ev) {
       iconsOtherUserId = ev.target.value;
       var seq = ++iconsOtherSeq;
@@ -905,7 +904,7 @@
         if (!data) return; // 401
         iconsData = data;
         var sel = document.getElementById('icons-source');
-        if (sel) sel.innerHTML = iconsSourceOptionsHtml();
+        if (sel) pillPickerSetOptions('icons-source', iconsSourceOptionsHtml());
         if (iconsSource !== 'others') renderIconsGrid();
       })
       .catch(function (err) {
@@ -1151,12 +1150,10 @@
       '</div>' +
       '<div class="icon-add-row">' +
       '<label class="cur-field">Название<input type="text" id="icon-add-name" maxlength="64" autocomplete="off"></label>' +
-      '<label class="cur-field">Тип<select id="icon-add-type">' +
-      '<option value="0">Категория</option><option value="1">Флаг</option>' +
-      '</select></label>' +
-      '<label class="cur-field">Куда добавить<select id="icon-add-target">' +
-      '<option value="common">Общие</option>' +
-      '</select></label>' +
+      '<div class="cur-field"><span>Тип</span>' + pillSelectHtml('icon-add-type',
+        '<option value="0">Категория</option><option value="1">Флаг</option>') + '</div>' +
+      '<div class="cur-field"><span>Куда добавить</span>' + pillSelectHtml('icon-add-target',
+        '<option value="common">Общие</option>') + '</div>' +
       '<button type="submit" class="btn" id="icon-add-btn">Добавить</button>' +
       '</div>' +
       '<p class="err icon-add-err" id="icon-add-err"></p>' +
@@ -1372,8 +1369,8 @@
         iconsOtherSeq++;
         if (iconsSource === 'others' && !canManageIcons()) iconsSource = 'user';
         root.innerHTML =
-          '<div class="icons-controls"><label class="cur-field">Показать' +
-          '<select id="icons-source">' + iconsSourceOptionsHtml() + '</select></label></div>' +
+          '<div class="icons-controls"><div class="cur-field"><span>Показать</span>' +
+          pillSelectHtml('icons-source', iconsSourceOptionsHtml()) + '</div></div>' +
           '<div id="icons-others" hidden>' +
           '<div class="icons-controls" id="icons-others-user"></div>' +
           '<div id="icons-others-result"></div>' +
@@ -2236,11 +2233,10 @@
       '<h2>Формат даты</h2>' +
       '<p class="sub">Как показывать даты в списках, таблицах и на графике курсов — запоминается в этом ' +
       'браузере. На поля выбора даты (календарь) не влияет — там формат всегда задаёт браузер.</p>' +
-      '<label>Формат<select id="settings-date-format">' +
-      '<option value="dmy">31.12.2026</option>' +
-      '<option value="ymd">2026-12-31</option>' +
-      '<option value="mdy">12/31/2026</option>' +
-      '</select></label>' +
+      '<div class="settings-date-format"><span>Формат</span>' + pillSelectHtml('settings-date-format',
+        '<option value="dmy">31.12.2026</option>' +
+        '<option value="ymd">2026-12-31</option>' +
+        '<option value="mdy">12/31/2026</option>') + '</div>' +
       '</section>' +
       '<div id="settings-password-slot"></div>' +
       '<section class="report-section">' +
@@ -2269,7 +2265,7 @@
     wireSettingsCurrencyPicker();
 
     var dateFormatSelect = document.getElementById('settings-date-format');
-    dateFormatSelect.value = getDateFormatPreference();
+    pillPickerSetValue('settings-date-format', getDateFormatPreference());
     dateFormatSelect.addEventListener('change', function () {
       setDateFormatPreference(dateFormatSelect.value);
     });
@@ -5321,15 +5317,22 @@
   // нативный <select>. У категории и кошелька в строке стоит их иконка, список
   // раскрывается под пилюлей, стрелка — свой SVG (нативная стрелка <select>
   // стояла криво и ни выровнять, ни перекрасить её нельзя). Новые выборы
-  // делать только через pillPickerHtml.
+  // делать только через pillPickerHtml / pillSelectHtml.
   //
   // Значение живёт в скрытом <input id="<id>">: код вокруг читает `.value` и
   // слушает `change` ровно так же, как у <select>; выбор строки шлёт на этот
   // input всплывающий `change`. Кнопка — #<id>-btn. Обработчики — один набор
   // на document (wirePillPickers), перерисовка разметки их не плодит.
-  // items: [{value, label, sub?, icon?}] — icon это icon_sha256; sub —
-  // приглушённая подпись (код валюты кошелька). Значения нет среди items —
-  // на кнопке placeholder.
+  // Программно: pillPickerSetValue (вместо `select.value = …`),
+  // pillPickerSetOptions (вместо `select.innerHTML = …`), pillPickerText
+  // (вместо `options[selectedIndex].text`).
+  //
+  // items: [{value, label, sub?, icon?, group?}] — icon это icon_sha256; sub —
+  // приглушённая подпись (код валюты кошелька); group — заголовок группы перед
+  // этой строкой. pillSelectHtml — то же из готовых <option>/<optgroup>
+  // (data-icon, data-sub у <option>): прежняя разметка опций остаётся как была.
+  // Список раскрывается position:fixed — его не обрезают ни таблица выписок,
+  // ни <dialog>; при нехватке места снизу открывается вверх.
   var PILL_ARROW_SVG =
     '<svg class="pill-picker-arrow" viewBox="0 0 10 6" width="10" height="6" aria-hidden="true">' +
     '<path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" ' +
@@ -5342,24 +5345,149 @@
       (it.sub ? '<span class="pill-picker-sub">' + escapeHtml(it.sub) + '</span>' : '');
   }
 
+  function pillRowsHtml(items, cur) {
+    var anyIcon = items.some(function (it) { return !!it.icon; });
+    return items.map(function (it) {
+      var on = it === cur;
+      return (it.group ? '<div class="pill-picker-group">' + escapeHtml(it.group) + '</div>' : '') +
+        '<div class="pill-picker-row' + (on ? ' active' : '') + '" role="option" tabindex="-1" data-value="' +
+        escapeHtml(it.value) + '"' + (it.placeholder ? ' data-placeholder="1"' : '') +
+        ' aria-selected="' + (on ? 'true' : 'false') + '"><span class="pill-picker-content">' +
+        pillContentHtml(it, anyIcon) + '</span></div>';
+    }).join('');
+  }
+
+  function pillDisplayHtml(cur, placeholder) {
+    return cur && !cur.placeholder ? pillContentHtml(cur, false)
+      : '<span class="pill-picker-text">' + escapeHtml(cur ? cur.label : (placeholder || '')) + '</span>';
+  }
+
+  // opts: placeholder (когда значения нет среди items), disabled, compact
+  // (строка таблицы), invalid, ariaLabel, attrs (готовая строка атрибутов
+  // для скрытого input — data-f и т. п.).
   function pillPickerHtml(id, items, selected, opts) {
     opts = opts || {};
     var cur = null;
     items.forEach(function (it) { if (it.value === selected) cur = it; });
-    var anyIcon = items.some(function (it) { return !!it.icon; });
-    var rows = items.map(function (it) {
-      var on = it === cur;
-      return '<div class="pill-picker-row' + (on ? ' active' : '') + '" role="option" tabindex="-1" data-value="' +
-        escapeHtml(it.value) + '" aria-selected="' + (on ? 'true' : 'false') + '"><span class="pill-picker-content">' +
-        pillContentHtml(it, anyIcon) + '</span></div>';
-    }).join('');
-    return '<div class="pill-picker" id="' + id + '-picker">' +
-      '<button type="button" class="pill-picker-btn" id="' + id + '-btn" aria-haspopup="listbox" aria-expanded="false">' +
-      '<span class="pill-picker-display' + (cur ? '' : ' pill-picker-placeholder') + '">' +
-      (cur ? pillContentHtml(cur, false) : '<span class="pill-picker-text">' + escapeHtml(opts.placeholder || '') + '</span>') +
-      '</span>' + PILL_ARROW_SVG + '</button>' +
-      '<input type="hidden" id="' + id + '" value="' + escapeHtml(cur ? cur.value : '') + '">' +
-      '<div class="pill-picker-list" role="listbox" hidden>' + rows + '</div></div>';
+    var empty = !cur || cur.placeholder;
+    return '<div class="pill-picker' + (opts.compact ? ' compact' : '') + (opts.invalid ? ' invalid' : '') +
+      '" id="' + id + '-picker">' +
+      '<button type="button" class="pill-picker-btn" id="' + id + '-btn" aria-haspopup="listbox" aria-expanded="false"' +
+      (opts.ariaLabel ? ' aria-label="' + escapeHtml(opts.ariaLabel) + '"' : '') + (opts.disabled ? ' disabled' : '') + '>' +
+      '<span class="pill-picker-display' + (empty ? ' pill-picker-placeholder' : '') + '">' +
+      pillDisplayHtml(cur, opts.placeholder) + '</span>' + PILL_ARROW_SVG + '</button>' +
+      '<input type="hidden" id="' + id + '" value="' + escapeHtml(cur ? cur.value : '') + '"' + (opts.attrs || '') + '>' +
+      '<div class="pill-picker-list" role="listbox" hidden>' + pillRowsHtml(items, cur) + '</div></div>';
+  }
+
+  // Готовые <option>/<optgroup> → items и выбранное значение (как у <select>:
+  // нет selected — первая опция).
+  function pillItemsFromOptions(optionsHtml) {
+    var tmp = document.createElement('select');
+    tmp.innerHTML = optionsHtml;
+    var items = [];
+    function add(o, group) {
+      items.push({
+        value: o.value, label: o.textContent, group: group || '', placeholder: o.value === '',
+        icon: o.getAttribute('data-icon') || '', sub: o.getAttribute('data-sub') || '',
+      });
+    }
+    Array.prototype.forEach.call(tmp.children, function (n) {
+      if (n.tagName === 'OPTGROUP') {
+        Array.prototype.forEach.call(n.children, function (o, i) { add(o, i === 0 ? n.label : ''); });
+      } else add(n, '');
+    });
+    return { items: items, selected: items.length ? tmp.value : '' };
+  }
+
+  function pillSelectHtml(id, optionsHtml, opts) {
+    var p = pillItemsFromOptions(optionsHtml);
+    return pillPickerHtml(id, p.items, p.selected, opts);
+  }
+
+  function pillPickerOf(id) {
+    var input = document.getElementById(id);
+    return input ? input.closest('.pill-picker') : null;
+  }
+
+  function pillPickerApplyRow(picker, row) {
+    var input = picker.querySelector('input[type="hidden"]');
+    Array.prototype.forEach.call(picker.querySelectorAll('.pill-picker-row'), function (r) {
+      var on = r === row;
+      r.classList.toggle('active', on);
+      r.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    var content = row.querySelector('.pill-picker-content').cloneNode(true);
+    var gap = content.querySelector('.pill-picker-icon-gap');
+    if (gap) gap.parentNode.removeChild(gap);
+    var disp = picker.querySelector('.pill-picker-display');
+    disp.classList.toggle('pill-picker-placeholder', row.hasAttribute('data-placeholder'));
+    disp.innerHTML = content.innerHTML;
+    input.value = row.getAttribute('data-value');
+  }
+
+  // Программная установка значения (восстановление состояния, «Назад»):
+  // `change` не шлёт — как и у <select>.
+  function pillPickerSetValue(id, value) {
+    var picker = pillPickerOf(id);
+    if (!picker) return;
+    var rows = picker.querySelectorAll('.pill-picker-row');
+    for (var i = 0; i < rows.length; i++) {
+      if (rows[i].getAttribute('data-value') === value) { pillPickerApplyRow(picker, rows[i]); return; }
+    }
+  }
+
+  // Замена списка опций на месте — скрытый input остаётся тем же узлом, поэтому
+  // слушатели на него (addEventListener('change')) не теряются.
+  function pillPickerSetOptions(id, optionsHtml) {
+    var picker = pillPickerOf(id);
+    if (!picker) return;
+    var p = pillItemsFromOptions(optionsHtml);
+    var cur = null;
+    p.items.forEach(function (it) { if (it.value === p.selected) cur = it; });
+    picker.querySelector('.pill-picker-list').innerHTML = pillRowsHtml(p.items, cur);
+    var disp = picker.querySelector('.pill-picker-display');
+    disp.classList.toggle('pill-picker-placeholder', !cur || !!cur.placeholder);
+    disp.innerHTML = pillDisplayHtml(cur, '');
+    picker.querySelector('input[type="hidden"]').value = cur ? cur.value : '';
+  }
+
+  // Подпись выбранной строки (вместо options[selectedIndex].text).
+  function pillPickerText(id) {
+    var picker = pillPickerOf(id);
+    var el = picker && picker.querySelector('.pill-picker-row.active .pill-picker-text');
+    return el ? el.textContent : '';
+  }
+
+  function pillPickerPlace(picker) {
+    var list = picker.querySelector('.pill-picker-list');
+    var rect = picker.querySelector('.pill-picker-btn').getBoundingClientRect();
+    var below = window.innerHeight - rect.bottom - 12;
+    var up = below < 220 && rect.top > below;
+    list.style.minWidth = rect.width + 'px';
+    list.style.maxHeight = Math.max(120, Math.min(280, (up ? rect.top : below) - 6)) + 'px';
+    list.style.left = '0px';
+    list.style.top = '0px';
+    list.style.bottom = '';
+    var w = list.offsetWidth;
+    var h = list.offsetHeight;
+    var wantLeft = Math.max(8, Math.min(rect.left, window.innerWidth - 8 - w));
+    var wantTop = up ? rect.top - 6 - h : rect.bottom + 6;
+    // У предка с transform/filter «fixed» отсчитывается не от окна: измеряем, где
+    // список оказался при 0/0, и вычитаем это смещение.
+    var at = list.getBoundingClientRect();
+    list.style.left = (wantLeft - at.left) + 'px';
+    list.style.top = (wantTop - at.top) + 'px';
+  }
+
+  // Показать строку, прокручивая только сам список: scrollIntoView крутил бы ещё
+  // и страницу, а прокрутка страницы закрывает список (см. wirePillPickers).
+  function pillRowReveal(row) {
+    var list = row.parentNode;
+    if (row.offsetTop < list.scrollTop) list.scrollTop = row.offsetTop - 6;
+    else if (row.offsetTop + row.offsetHeight > list.scrollTop + list.clientHeight) {
+      list.scrollTop = row.offsetTop + row.offsetHeight - list.clientHeight + 6;
+    }
   }
 
   function pillPickerSetOpen(picker, open) {
@@ -5369,8 +5497,9 @@
     picker.classList.toggle('open', open);
     btn.setAttribute('aria-expanded', open ? 'true' : 'false');
     if (open) {
+      pillPickerPlace(picker);
       var active = list.querySelector('.pill-picker-row.active');
-      if (active) active.scrollIntoView({ block: 'nearest' });
+      if (active) pillRowReveal(active);
     }
   }
 
@@ -5382,22 +5511,10 @@
   function pillPickerSelect(row) {
     var picker = row.closest('.pill-picker');
     var input = picker.querySelector('input[type="hidden"]');
-    var value = row.getAttribute('data-value');
-    var changed = input.value !== value;
-    Array.prototype.forEach.call(picker.querySelectorAll('.pill-picker-row'), function (r) {
-      var on = r === row;
-      r.classList.toggle('active', on);
-      r.setAttribute('aria-selected', on ? 'true' : 'false');
-    });
-    var content = row.querySelector('.pill-picker-content').cloneNode(true);
-    var gap = content.querySelector('.pill-picker-icon-gap');
-    if (gap) gap.parentNode.removeChild(gap);
-    var disp = picker.querySelector('.pill-picker-display');
-    disp.classList.remove('pill-picker-placeholder');
-    disp.innerHTML = content.innerHTML;
-    input.value = value;
+    var changed = input.value !== row.getAttribute('data-value');
+    pillPickerApplyRow(picker, row);
     pillPickerSetOpen(picker, false);
-    picker.querySelector('.pill-picker-btn').focus();
+    picker.querySelector('.pill-picker-btn').focus({ preventScroll: true });
     if (changed) input.dispatchEvent(new Event('change', { bubbles: true }));
   }
 
@@ -5413,6 +5530,7 @@
       if (row) { ev.preventDefault(); pillPickerSelect(row); return; }
       var btn = t.closest('.pill-picker-btn');
       if (btn) {
+        ev.preventDefault(); // кнопка внутри <label> иначе «кликнула» бы второй раз
         var picker = btn.closest('.pill-picker');
         var open = !picker.classList.contains('open');
         pillPickerCloseAll(picker);
@@ -5421,6 +5539,13 @@
       }
       if (!t.closest('.pill-picker')) pillPickerCloseAll(null);
     });
+    // Список fixed — при прокрутке страницы/окна он остался бы висеть: закрываем
+    // (прокрутка самого списка не в счёт).
+    window.addEventListener('scroll', function (ev) {
+      if (ev.target && ev.target.closest && ev.target.closest('.pill-picker-list')) return;
+      pillPickerCloseAll(null);
+    }, true);
+    window.addEventListener('resize', function () { pillPickerCloseAll(null); });
     document.addEventListener('keydown', function (ev) {
       var t = ev.target;
       var picker = t && t.closest ? t.closest('.pill-picker') : null;
@@ -5442,7 +5567,7 @@
         if (at < 0) at = rows.indexOf(list.querySelector('.pill-picker-row.active'));
         var next = ev.key === 'ArrowDown' ? at + 1 : at - 1;
         if (at < 0) next = ev.key === 'ArrowDown' ? 0 : rows.length - 1;
-        if (rows[next]) { rows[next].focus(); rows[next].scrollIntoView({ block: 'nearest' }); }
+        if (rows[next]) { rows[next].focus({ preventScroll: true }); pillRowReveal(rows[next]); }
       } else if ((ev.key === 'Enter' || ev.key === ' ') && t.classList.contains('pill-picker-row')) {
         ev.preventDefault();
         pillPickerSelect(t);
@@ -6280,7 +6405,7 @@
       '<div class="section-head top-head"><div class="top-summary">' +
       '<div>Топ-' + shown.length + ' — ' + w1Pct(shownSum, rk.total) + '% расхода периода</div>' +
       (oneOffCount ? '<div class="top-oneoff">Разовые: ' + oneOffCount + ' на сумму ' + w1Money(oneOffSum) + '</div>' : '') +
-      '</div><label class="section-head-select">Показать<select id="top-limit">' + options + '</select></label></div>' +
+      '</div><div class="section-head-select"><span>Показать</span>' + pillSelectHtml('top-limit', options) + '</div></div>' +
       '<div class="top-table">' +
       '<div class="top-row top-row-head"><div>Дата</div><div>Категория</div><div>Комментарий</div><div>Сумма</div><div>Доля</div></div>' +
       shown.map(function (it) { return w1TopRowHtml(it, rk.total); }).join('') +
@@ -7221,9 +7346,9 @@
     }
     if (m.restRow) rowsHtml += plainRow(m.restRow, 'heat-rest');
     rowsHtml += plainRow(m.totalRow, 'heat-total');
-    var mode = '<label class="section-head-select heat-mode-label">Яркость<select id="heat-mode">' +
+    var mode = '<div class="section-head-select heat-mode-label"><span>Яркость</span>' + pillSelectHtml('heat-mode',
       '<option value="all"' + (heatMode === 'all' ? ' selected' : '') + '>Общая</option>' +
-      '<option value="row"' + (heatMode === 'row' ? ' selected' : '') + '>По строке</option></select></label>';
+      '<option value="row"' + (heatMode === 'row' ? ' selected' : '') + '>По строке</option>') + '</div>';
     return '<div class="heat-toolbar">' + mode + '</div>' +
       '<div class="heat-scroll" id="heat-scroll"><table class="heat-table"><thead>' + head + '</thead><tbody>' + rowsHtml + '</tbody></table></div>';
   }
@@ -7349,9 +7474,9 @@
     }
     var headline = bestDow >= 0
       ? '<p class="rhythm-headline">Больше всего тратите по ' + W2_DAY_DATIVE[bestDow] + ' — ' + w1Money(bestAvg) + ' в среднем</p>' : '';
-    var mode = '<label class="section-head-select heat-mode-label">Показывать<select id="rhythm-mode">' +
+    var mode = '<div class="section-head-select heat-mode-label"><span>Показывать</span>' + pillSelectHtml('rhythm-mode',
       '<option value="avg"' + (rhythmMode === 'avg' ? ' selected' : '') + '>В среднем за день</option>' +
-      '<option value="total"' + (rhythmMode === 'total' ? ' selected' : '') + '>Всего</option></select></label>';
+      '<option value="total"' + (rhythmMode === 'total' ? ' selected' : '') + '>Всего</option>') + '</div>';
     var head = '<div class="rh-row rh-head"><div></div>' + WEEKDAY_ABBR.map(function (n) { return '<div>' + n + '</div>'; }).join('') + '</div>';
     var allRow = '<div class="rh-row rh-all"><div class="rh-name">Все категории</div>' + allVals.map(function (v, dow) {
       var cell = m.all.cells[dow];
@@ -10495,15 +10620,16 @@
       items.forEach(function (a) { if (a.uuid === force.uuid) forced = a; });
     }
     var rest = items.filter(function (a) { return first.indexOf(a) < 0 && a !== forced; });
-    function opt(a, label) {
-      return '<option value="' + escapeHtml(a.uuid) + '"' + (a.uuid === selected ? ' selected' : '') + '>' +
-        escapeHtml(label) + '</option>';
+    // data-icon/data-sub читает pillSelectHtml: иконка счёта, у кошелька ещё код валюты.
+    function opt(a, label, sub) {
+      return '<option value="' + escapeHtml(a.uuid) + '"' + (a.uuid === selected ? ' selected' : '') +
+        (a.icon_sha256 ? ' data-icon="' + escapeHtml(a.icon_sha256) + '"' : '') +
+        (sub ? ' data-sub="' + escapeHtml(sub) + '"' : '') + '>' + escapeHtml(label) + '</option>';
     }
-    function walletLabel(a) { return a.iso_code ? a.name + ' · ' + a.iso_code : a.name; }
     return '<option value=""' + (selected ? '' : ' selected') + '>' + escapeHtml(placeholder) + '</option>' +
-      first.map(function (a) { return opt(a, walletLabel(a)); }).join('') +
-      (forced ? opt(forced, forced.name + ' — всё равно в «' + forced.name + '»') : '') +
-      rest.map(function (a) { return opt(a, walletLabel(a)); }).join('');
+      first.map(function (a) { return opt(a, a.name, a.iso_code); }).join('') +
+      (forced ? opt(forced, forced.name + ' — всё равно в «' + forced.name + '»', '') : '') +
+      rest.map(function (a) { return opt(a, a.name, a.iso_code); }).join('');
   }
 
   function aiCardHtml(card) {
@@ -10519,16 +10645,15 @@
       '<input type="text" inputmode="decimal" id="ai-amount" autocomplete="off" value="' + escapeHtml(card.amount) + '">' +
       '<span class="ai-currency" id="ai-currency">' + escapeHtml(wallet ? wallet.iso_code : '—') + '</span>' +
       '</span></label>' +
-      '<label class="ai-field"><span id="ai-wallet-label">' + walletLabel + '</span>' +
-      '<select id="ai-wallet">' +
-      aiOptionsHtml(aiAccounts.wallets, card.walletUuid, card.walletFirst, card.walletForce, 'Выберите кошелёк') +
-      '</select>' +
+      '<div class="ai-field"><span id="ai-wallet-label">' + walletLabel + '</span>' +
+      pillSelectHtml('ai-wallet',
+        aiOptionsHtml(aiAccounts.wallets, card.walletUuid, card.walletFirst, card.walletForce, 'Выберите кошелёк')) +
       (card.walletHint ? '<span class="ai-field-hint">' + escapeHtml(card.walletHint) + '</span>' : '') +
-      '</label>' +
-      '<label class="ai-field"><span id="ai-category-label">' + categoryLabel + '</span>' +
-      '<select id="ai-category">' +
-      aiOptionsHtml(aiAccounts.categories, card.categoryUuid, card.categoryFirst, null, 'Выберите категорию') +
-      '</select></label>' +
+      '</div>' +
+      '<div class="ai-field"><span id="ai-category-label">' + categoryLabel + '</span>' +
+      pillSelectHtml('ai-category',
+        aiOptionsHtml(aiAccounts.categories, card.categoryUuid, card.categoryFirst, null, 'Выберите категорию')) +
+      '</div>' +
       '<label class="ai-field">Дата и время<span class="ai-datetime-row">' +
       '<input type="date" id="ai-date" value="' + escapeHtml(card.date) + '">' +
       '<input type="time" id="ai-time" step="1" value="' + escapeHtml(card.time) + '">' +
@@ -11542,8 +11667,9 @@
   function stWalletOptionsHtml(selected) {
     if (!aiAccounts) return '<option value="">Загрузка кошельков…</option>';
     return '<option value="">Выберите кошелёк</option>' + aiAccounts.wallets.map(function (w) {
-      return '<option value="' + escapeHtml(w.uuid) + '"' + (w.uuid === selected ? ' selected' : '') + '>' +
-        escapeHtml(w.iso_code ? w.name + ' · ' + w.iso_code : w.name) + '</option>';
+      return '<option value="' + escapeHtml(w.uuid) + '"' + (w.uuid === selected ? ' selected' : '') +
+        (w.icon_sha256 ? ' data-icon="' + escapeHtml(w.icon_sha256) + '"' : '') +
+        (w.iso_code ? ' data-sub="' + escapeHtml(w.iso_code) + '"' : '') + '>' + escapeHtml(w.name) + '</option>';
     }).join('');
   }
 
@@ -11596,10 +11722,10 @@
     el.innerHTML =
       '<div class="st-form">' +
       '<div class="st-form-grid">' +
-      '<label class="ai-field">Кошелёк<select id="st-wallet"' + (f.busy ? ' disabled' : '') + '>' +
-      stWalletOptionsHtml(f.walletUuid) + '</select></label>' +
-      '<label class="ai-field">Банк или формат<select id="st-profile"' + (f.busy ? ' disabled' : '') + '>' +
-      stProfileOptionsHtml(f.profile) + '</select></label>' +
+      '<div class="ai-field">Кошелёк' +
+      pillSelectHtml('st-wallet', stWalletOptionsHtml(f.walletUuid), { disabled: f.busy }) + '</div>' +
+      '<div class="ai-field">Банк или формат' +
+      pillSelectHtml('st-profile', stProfileOptionsHtml(f.profile), { disabled: f.busy }) + '</div>' +
       '</div>' +
       '<div class="ops-seg-group st-mode">' +
       '<button type="button" class="ops-seg-btn' + (f.mode === 'text' ? ' active' : '') + '" data-st-mode="text">Вставить текст</button>' +
@@ -11618,18 +11744,16 @@
   }
 
   function stRenderWalletOptions() {
-    var sel = document.getElementById('st-wallet');
-    if (!sel || !stForm) return;
+    if (!document.getElementById('st-wallet') || !stForm) return;
     stNormalizeForm();
-    sel.innerHTML = stWalletOptionsHtml(stForm.walletUuid);
+    pillPickerSetOptions('st-wallet', stWalletOptionsHtml(stForm.walletUuid));
     stUpdateFormState();
   }
 
   function stRenderProfileOptions() {
-    var sel = document.getElementById('st-profile');
-    if (!sel || !stForm) return;
+    if (!document.getElementById('st-profile') || !stForm) return;
     stNormalizeForm();
-    sel.innerHTML = stProfileOptionsHtml(stForm.profile);
+    pillPickerSetOptions('st-profile', stProfileOptionsHtml(stForm.profile));
   }
 
   function stFileProblem(file) {
@@ -12190,14 +12314,16 @@
     }
     var html = '<option value=""' + (r.category_uuid ? '' : ' selected') + '>' + (suggested ? '—' : 'Выберите категорию') + '</option>';
     if (suggested) {
-      html += '<option value="' + escapeHtml(suggested.uuid) + '">' + escapeHtml(suggested.name) + ' · ИИ предлагает</option>';
+      html += '<option value="' + escapeHtml(suggested.uuid) + '"' +
+        (suggested.icon_sha256 ? ' data-icon="' + escapeHtml(suggested.icon_sha256) + '"' : '') + '>' +
+        escapeHtml(suggested.name) + ' · ИИ предлагает</option>';
     }
     var known = false;
     cats.forEach(function (c) {
       if (c === suggested) return;
       if (c.uuid === r.category_uuid) known = true;
-      html += '<option value="' + escapeHtml(c.uuid) + '"' + (c.uuid === r.category_uuid ? ' selected' : '') + '>' +
-        escapeHtml(c.name) + '</option>';
+      html += '<option value="' + escapeHtml(c.uuid) + '"' + (c.uuid === r.category_uuid ? ' selected' : '') +
+        (c.icon_sha256 ? ' data-icon="' + escapeHtml(c.icon_sha256) + '"' : '') + '>' + escapeHtml(c.name) + '</option>';
     });
     if (r.category_uuid && !known) {
       html += '<option value="' + escapeHtml(r.category_uuid) + '" selected>Категория в архиве</option>';
@@ -12245,8 +12371,9 @@
     if (r.dir !== 'expense') {
       cat = '<span class="st-dir">' + (r.dir === 'income' ? 'доход' : 'перевод') + ' — не записывается</span>';
     } else {
-      cat = '<select id="' + stFieldId(r.row_id, 'category') + '" data-f="category"' +
-        (err && err.field === 'category' ? ' class="invalid"' : '') + off + '>' + stCategoryOptionsHtml(r) + '</select>' +
+      cat = pillSelectHtml(stFieldId(r.row_id, 'category'), stCategoryOptionsHtml(r), {
+        compact: true, invalid: !!(err && err.field === 'category'), disabled: !editable, attrs: ' data-f="category"',
+      }) +
         (r.category_uuid && ST_SOURCE_TEXT[r.source] ? '<span class="st-cat-source">' + ST_SOURCE_TEXT[r.source] + '</span>' : '');
     }
     function invalid(field) { return err && err.field === field ? ' class="invalid"' : ''; }
@@ -12283,8 +12410,8 @@
         '<div class="st-add-grid">' +
         '<label class="ai-field">Дата<input type="date" id="st-add-date" max="' + isoDate(new Date()) + '" value="' + escapeHtml(a.date) + '"></label>' +
         '<label class="ai-field">Сумма<input type="text" inputmode="decimal" id="st-add-amount" value="' + escapeHtml(a.amount) + '"></label>' +
-        '<label class="ai-field">Категория<select id="st-add-category">' +
-        stCategoryOptionsHtml({ category_uuid: a.category, suggestion: null }) + '</select></label>' +
+        '<div class="ai-field">Категория' +
+        pillSelectHtml('st-add-category', stCategoryOptionsHtml({ category_uuid: a.category, suggestion: null })) + '</div>' +
         '<label class="ai-field ai-field-wide">Описание<input type="text" id="st-add-desc" value="' + escapeHtml(a.description) + '"></label>' +
         '</div>' +
         (a.error ? '<p class="err">' + escapeHtml(a.error) + '</p>' : '') +
@@ -12437,8 +12564,9 @@
     if (selected.length) {
       html += '<div class="st-bulk">' +
         '<span class="st-bulk-count">Выбрано ' + selected.length + ':</span>' +
-        '<select id="st-bulk-category" aria-label="Категория для выбранных">' +
-        stCategoryOptionsHtml({ category_uuid: null, suggestion: null }).replace('Выберите категорию', 'Категория…') + '</select>' +
+        pillSelectHtml('st-bulk-category',
+          stCategoryOptionsHtml({ category_uuid: null, suggestion: null }).replace('Выберите категорию', 'Категория…'),
+          { compact: true, ariaLabel: 'Категория для выбранных' }) +
         '<button type="button" class="btn-chip" data-bulk-skip>Пропустить</button>' +
         '<button type="button" class="btn-chip" data-bulk-clear>Снять выбор</button>' +
         '</div>';
@@ -13036,7 +13164,7 @@
     document.getElementById('period-from').value = state.periodFrom;
     document.getElementById('period-to').value = state.periodTo;
     document.getElementById('eq-currency').value = state.eqCurrency;
-    document.getElementById('structure-cmp-mode').value = state.cmpMode;
+    pillPickerSetValue('structure-cmp-mode', state.cmpMode);
     paceCat = state.paceCat || '';
     // Пикер валюты не читает #eq-currency сам по себе (это просто hidden
     // input, см. renderReports) — кнопку/список надо перерисовать явно,
@@ -13325,8 +13453,7 @@
     if (!textEl) return;
     var fromStr = document.getElementById('period-from').value;
     var toStr = document.getElementById('period-to').value;
-    var groupEl = document.getElementById('period-group');
-    var groupText = groupEl.options[groupEl.selectedIndex] ? groupEl.options[groupEl.selectedIndex].text.toLowerCase() : '';
+    var groupText = pillPickerText('period-group').toLowerCase();
     var currency = document.getElementById('eq-currency').value;
     // Две версии: полная — на десктопе, короткая (год двумя цифрами, без
     // группировки) — на телефоне, где сводка стоит в одной строке с заголовком.
@@ -13477,13 +13604,12 @@
       // одинаковым бакетам (см. buildBuckets/groupByValue ниже), длина
       // которых — это самое поле, а окно — сам period-from/-to, а не
       // отдельная "витрина".
-      '<label>Группировка<select id="period-group">' +
-      ['day', 'week', 'month', 'year'].map(function (v) {
-        var titles = { day: 'По дням', week: 'По неделям', month: 'По месяцам', year: 'По годам' };
-        return '<option value="' + v + '"' + (v === (periodPreferenceGroupBy() || 'month') ? ' selected' : '') + '>' +
-          titles[v] + '</option>';
-      }).join('') +
-      '</select></label>' +
+      '<div class="period-group-field"><span>Группировка</span>' + pillSelectHtml('period-group',
+        ['day', 'week', 'month', 'year'].map(function (v) {
+          var titles = { day: 'По дням', week: 'По неделям', month: 'По месяцам', year: 'По годам' };
+          return '<option value="' + v + '"' + (v === (periodPreferenceGroupBy() || 'month') ? ' selected' : '') + '>' +
+            titles[v] + '</option>';
+        }).join('')) + '</div>' +
       '<button type="button" class="btn" id="period-refresh-btn">Обновить</button>' +
       '</div>' +
       '</header>' +
@@ -13520,11 +13646,10 @@
       '<section class="report-section">' +
       '<div class="section-head"><h2>Что изменилось сильнее всего</h2>' +
       '<button type="button" class="link-btn" id="overview-all-changes" hidden>Все изменения →</button>' +
-      '<label class="section-head-select">Сравнить с<select id="structure-cmp-mode">' +
-      '<option value="none">Без сравнения</option>' +
-      '<option value="prev">Предыдущим периодом</option>' +
-      '<option value="year">Тем же периодом год назад</option>' +
-      '</select></label></div>' +
+      '<div class="section-head-select"><span>Сравнить с</span>' + pillSelectHtml('structure-cmp-mode',
+        '<option value="none">Без сравнения</option>' +
+        '<option value="prev">Предыдущим периодом</option>' +
+        '<option value="year">Тем же периодом год назад</option>') + '</div></div>' +
       '<div id="overview-moves"><p class="sub">Загрузка…</p></div>' +
       '</section>' +
       '</div>' +

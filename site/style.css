@@ -238,7 +238,7 @@ tr.device-current { background: var(--sand2); }
   text-transform: uppercase; letter-spacing: .07em;
 }
 .reports-controls { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
-.reports-controls label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--ink4); font-weight: 600; }
+.reports-controls label, .reports-controls .period-group-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--ink4); font-weight: 600; }
 /* height/box-sizing — явные (не только padding, как раньше), иначе пикер
    валюты эквивалента (внутри флаг-иконка 18×18, а не просто текст) диктует
    свою высоту иконкой, а не строкой текста, как остальные поля — и на глаз
@@ -319,7 +319,7 @@ tr.device-current { background: var(--sand2); }
 .pill-picker-arrow { display: block; flex: none; margin-left: auto; color: var(--ink4); transition: transform .15s; }
 .pill-picker.open .pill-picker-arrow { transform: rotate(180deg); }
 .pill-picker-list {
-  position: absolute; top: calc(100% + 6px); left: 0; z-index: 40; min-width: 100%; width: max-content;
+  position: fixed; z-index: 1000; width: max-content; /* top/left/min-width/max-height — из JS (pillPickerPlace) */
   max-width: min(360px, 88vw); max-height: 280px; overflow-y: auto; box-sizing: border-box;
   background: var(--surf); border: 1px solid var(--l14); border-radius: 14px;
   box-shadow: 0 10px 28px rgba(0, 0, 0, .16); padding: 6px;
@@ -329,8 +329,20 @@ tr.device-current { background: var(--sand2); }
 .pill-picker-content { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .pill-picker-row:hover, .pill-picker-row:focus-visible { background: var(--sand2); }
 .pill-picker-row.active { background: var(--sand3); font-weight: 700; }
-/* Список раскрывается поверх формы «+ Операция»: без этого <dialog> обрезал бы его по краю. */
-.op-dialog { overflow: visible; }
+/* Варианты: строка таблицы выписки (compact), ошибка поля, недоступный, заголовок группы,
+   поля шапки «Отчётов» и заголовков секций. */
+.pill-picker.compact .pill-picker-btn { height: 32px; font-size: 13px; padding-left: 6px; }
+.pill-picker.compact .pill-picker-icon { width: 20px; height: 20px; background-size: 15px; }
+.pill-picker.invalid .pill-picker-btn { border-color: var(--exp); background: var(--exp-tint); }
+.pill-picker-btn:disabled { background: transparent; border-color: transparent; color: var(--ink3); cursor: default; }
+.pill-picker-btn:disabled .pill-picker-arrow { opacity: .35; }
+.pill-picker-group { padding: 8px 10px 4px; font-size: 11.5px; font-weight: 700; color: var(--ink4); }
+.reports-controls .pill-picker-btn { height: 38px; background: var(--surf); border-width: 1px; padding-right: 14px; }
+.section-head-select .pill-picker-btn { height: 32px; font-size: 12.5px; background: var(--surf); border-width: 1px; padding-left: 6px; }
+.section-head-select .pill-picker-icon { width: 20px; height: 20px; background-size: 15px; }
+.cur-field .pill-picker, .settings-date-format .pill-picker { min-width: 180px; }
+.settings-date-format { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; font-size: 13px; color: var(--ink2); }
+.users-sort-mobile .pill-picker { flex: 1; }
 
 /* "Структура расходов" (app.js::renderStructureResult) — полоса доли под
    именем категории в table.reports-table и цвет сдвига доли (Δ п.п.)
@@ -390,12 +402,6 @@ tr.device-current { background: var(--sand2); }
    здесь иконка — единственное содержимое ячейки, а не подпись к операции.
    Выпадающие списки «Показать»/«Пользователь» — пилюли, как поля формы. */
 .icons-controls { margin: 4px 0 12px; }
-.icons-controls select {
-  height: 40px; box-sizing: border-box; border-radius: 999px; border: 1.5px solid var(--l14);
-  background: var(--bg); padding: 0 14px; font-family: inherit; font-size: 14px; color: var(--ink); outline: none;
-  min-width: 200px; max-width: 100%;
-}
-.icons-controls select:focus { border-color: var(--acc); }
 .icon-admin-grid {
   display: flex; flex-wrap: wrap; gap: 16px; margin: 8px 0 20px;
 }
@@ -450,10 +456,6 @@ tr.device-current { background: var(--sand2); }
 .icon-crop-zoom { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--ink2); }
 .icon-crop-zoom input[type="range"] { width: 100%; max-width: 260px; touch-action: pan-y; }
 .icon-crop-hint { margin: 0; font-size: 12.5px; }
-.icon-add-form select {
-  height: 40px; box-sizing: border-box; border-radius: 999px; border: 1.5px solid var(--l14);
-  background: var(--bg); padding: 0 14px; font-family: inherit; font-size: 14px; color: var(--ink); outline: none;
-}
 /* .cur-field input рисует пилюлю 160px — файловому полю она ни к чему. */
 .icon-add-file input[type="file"] {
   width: auto; max-width: 240px; height: auto; padding: 8px 0; border: none; border-radius: 0; background: none;
@@ -471,7 +473,6 @@ tr.device-current { background: var(--sand2); }
   .icon-add-form .btn { width: 100%; }
   .icon-crop-canvas { width: 100%; }
   .icon-crop-side { flex: 1 1 100%; }
-  .icons-controls select { width: 100%; font-size: 16px; } /* 16px — без зума iOS */
   .icon-admin-grid.editable { gap: 10px; justify-content: space-between; }
   .icon-admin-grid.editable .icon-admin-cell { width: calc(50% - 5px); }
 }
@@ -599,10 +600,6 @@ tr.device-current { background: var(--sand2); }
    его и "Обзор" (KPI-чипы + эта панель), и "Категории" на "Структуре" (см.
    refreshStructure) — просто из другого места разметки. */
 .section-head-select { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--ink4); font-weight: 600; flex: none; }
-.section-head-select select {
-  padding: 5px 10px; border: 1px solid var(--l14); border-radius: 999px; font-size: 12.5px; font-family: inherit;
-  background: var(--surf); color: var(--ink);
-}
 .link-btn { border: none; background: transparent; color: var(--exp); font-size: 12.5px; font-weight: 700; cursor: pointer; padding: 0; }
 
 /* Столбчатые графики — "Расход по месяцам"/"По дням недели" делят одну
@@ -1312,7 +1309,6 @@ tr.device-current { background: var(--sand2); }
    операция, ID…) — только на десктопе. Сортировка — выпадающим списком. */
 @media (max-width: 720px) {
   .users-sort-mobile { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; font-size: 13px; color: var(--ink4); font-weight: 600; }
-  .users-sort-mobile select { flex: 1; min-width: 0; padding: 6px 8px; border: 1px solid var(--l14); border-radius: 10px; background: var(--surf); font: inherit; color: var(--ink); }
   /* Только у таблицы пользователей (она становится карточками) — остальные
      .users-table-wrap (пары валют, история курса, устройства, валюты)
      прокручиваются внутри обёртки, иначе раздвигают страницу (wallet-web#15). */
@@ -1415,7 +1411,7 @@ tr.device-current { background: var(--sand2); }
   .period-presets { flex-wrap: nowrap; overflow-x: auto; grid-column: 1 / -1; order: 0; padding-bottom: 2px; }
   .period-presets .ops-chip { height: 32px; }
   .reports-controls label:has(#period-from), .reports-controls label:has(#period-to) { order: 1; }
-  .reports-controls label:has(#period-group) { order: 2; grid-column: 1 / -1; }
+  .reports-controls .period-group-field { order: 2; grid-column: 1 / -1; }
   .reports-controls .currency-picker { order: 3; grid-column: 1 / -1; }
   .reports-controls #period-refresh-btn { order: 4; grid-column: 1 / -1; justify-content: center; margin: 0; }
   /* Нативный date-input в iOS Safari игнорирует height/padding и центрирует
@@ -1429,7 +1425,7 @@ tr.device-current { background: var(--sand2); }
 
   .report-section { margin: 18px 0; }
   .section-head { flex-wrap: wrap; }
-  .section-head-select select { max-width: 60vw; }
+  .section-head-select .pill-picker { max-width: 60vw; }
   .kpi-grid { gap: 10px; }
   .kpi-tile { padding: 12px 14px; }
   .kpi-value { font-size: 19px; overflow-wrap: anywhere; }
@@ -1756,10 +1752,6 @@ pre.st-src { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-siz
 .st-footbar[hidden] { display: none; }
 .st-bulk { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .st-bulk-count { font-weight: 700; font-size: 13.5px; }
-.st-bulk select {
-  height: 32px; padding: 0 10px; border-radius: 999px; border: 1.5px solid var(--l14); background: var(--bg);
-  color: var(--ink); font-family: inherit; font-size: 13px; max-width: 220px;
-}
 .st-write-btn { margin: 0; align-self: flex-end; }
 .st-write-btn:disabled { opacity: .45; cursor: default; }
 .st-write-btn:disabled:hover { background: var(--acc); }
