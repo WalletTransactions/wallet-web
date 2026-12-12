@@ -2125,68 +2125,23 @@
     return eqCurrencyPlaceholder();
   }
 
+  // Пилюля пересобирается целиком: список валют, выбранная и её флаг.
   function renderSettingsCurrencyPickerList() {
-    var listEl = document.getElementById('settings-currency-picker-list');
-    if (!listEl) return;
     var current = settingsCurrencyValue();
-    listEl.innerHTML = eqPickerCurrencies(current) // то же правило, что у пикера "Отчётов"
-      .map(function (c) { return currencyRowHtml(c, c.iso_code === current); })
-      .join('');
+    pillPickerSetItems('settings-currency', eqCurrencyPillItems(current), current, current);
   }
 
-  function renderSettingsCurrencyPickerButton() {
-    var el = document.getElementById('settings-currency-picker-display');
-    if (!el) return;
-    var iso = settingsCurrencyValue();
-    var c = currencyDirectory.filter(function (x) { return x.iso_code === iso; })[0];
-    el.innerHTML =
-      (c ? categoryIconHtml(c.icon_sha256, 'currency-picker-flag') : '<span class="currency-picker-flag"></span>') +
-      '<span>' + escapeHtml(iso) + '</span>';
-  }
-
-  function closeSettingsCurrencyPickerList() {
-    var listEl = document.getElementById('settings-currency-picker-list');
-    if (listEl) listEl.hidden = true;
-  }
+  function renderSettingsCurrencyPickerButton() {} // кнопка — часть пилюли, см. renderSettingsCurrencyPickerList
 
   function selectSettingsCurrency(iso) {
     setEqCurrencyPreference(iso); // тот же ключ, что читает пикер на "Отчётах" (selectCurrency)
     eqCurrencyAuto = null;
     saveEqCurrencyOnServer(iso, true);
-    renderSettingsCurrencyPickerButton();
-    renderSettingsCurrencyPickerList();
-    closeSettingsCurrencyPickerList();
   }
 
   function wireSettingsCurrencyPicker() {
-    var btn = document.getElementById('settings-currency-picker-btn');
-    var listEl = document.getElementById('settings-currency-picker-list');
-    if (!btn || !listEl) return;
-    btn.addEventListener('click', function (ev) {
-      ev.stopPropagation();
-      listEl.hidden = !listEl.hidden;
-    });
-    listEl.addEventListener('click', function (ev) {
-      // Список внутри <label>: без preventDefault клик по строке активирует
-      // label, тот «кликает» кнопку пикера, и только что закрытый список
-      // открывается снова.
-      ev.preventDefault();
-      var row = ev.target.closest('.currency-picker-row');
-      if (row) selectSettingsCurrency(row.getAttribute('data-iso'));
-    });
-    wireSettingsCurrencyPickerOutsideClick();
-  }
-
-  var settingsCurrencyPickerOutsideClickWired = false; // см. wireCurrencyPickerOutsideClick — тот же приём, свой на этот экран
-
-  function wireSettingsCurrencyPickerOutsideClick() {
-    if (settingsCurrencyPickerOutsideClickWired) return;
-    settingsCurrencyPickerOutsideClickWired = true;
-    document.addEventListener('click', function (ev) {
-      var picker = document.getElementById('settings-currency-picker');
-      var listEl = document.getElementById('settings-currency-picker-list');
-      if (picker && listEl && !listEl.hidden && !picker.contains(ev.target)) listEl.hidden = true;
-    });
+    var input = document.getElementById('settings-currency');
+    if (input) input.addEventListener('change', function () { selectSettingsCurrency(input.value); });
   }
 
   // currencyDirectory могло ещё не подгрузиться (Settings открыли раньше,
@@ -2217,17 +2172,8 @@
       '<h2>Валюта эквивалента</h2>' +
       '<p class="sub">Валюта, в которой по умолчанию открываются «Отчёты» — сохраняется в аккаунте: ' +
       'её видят другие браузеры и чат.</p>' +
-      '<label class="currency-picker" id="settings-currency-picker">' + // <label>, не <div> — тот же тег, что и у пикера на "Отчётах" (inline по умолчанию, иначе растянулся бы на всю ширину секции)
-      '<button type="button" class="currency-picker-btn" id="settings-currency-picker-btn">' +
-      '<span class="currency-picker-display" id="settings-currency-picker-display"><span class="currency-picker-flag"></span><span>' +
-      escapeHtml(selectedIso) + '</span></span>' +
-      '<svg class="currency-picker-arrow" viewBox="0 0 10 6" width="10" height="6" aria-hidden="true">' +
-      '<path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" ' +
-      'stroke-linecap="round" stroke-linejoin="round"/></svg>' +
-      '</button>' +
-      '<div class="currency-picker-list" id="settings-currency-picker-list" hidden></div>' +
+      pillPickerHtml('settings-currency', eqCurrencyPillItems(selectedIso), selectedIso, { placeholder: selectedIso }) +
       eqCurrencySaveErrorHtml('settings-currency-save-error') +
-      '</label>' +
       '</section>' +
       '<section class="report-section">' +
       '<h2>Формат даты</h2>' +
@@ -2719,24 +2665,6 @@
   // отсюда, не ходят в сеть заново.
   var currencyDirectory = [];
 
-  // Флаг/иконка валюты в выпадающем списке (по прямому запросу — "добавь
-  // ещё и флаг страны") — ТА ЖЕ categoryIconHtml, что и у категорий: разница
-  // только в имени класса-модификатора размера (currency-picker-flag/-row-flag,
-  // style.css), сам механизм (background-image на /sync/blobs/:sha256)
-  // общий, заводить копию под другое название незачем. currency.icon_uuid
-  // NOT NULL (см. wallet-api/schema/table/currency.sql) — icon_sha256 пуст
-  // только пока сам currencyDirectory ещё не загрузился.
-  function currencyRowHtml(c, isActive) {
-    return (
-      '<div class="currency-picker-row' + (isActive ? ' active' : '') + '" data-iso="' +
-      escapeHtml(c.iso_code) + '">' +
-      categoryIconHtml(c.icon_sha256, 'currency-picker-row-flag') +
-      '<span class="currency-picker-row-code">' + escapeHtml(c.iso_code) + '</span>' +
-      '<span class="currency-picker-row-name">' + escapeHtml(c.name) + '</span>' +
-      '</div>'
-    );
-  }
-
   // Валюты для пикеров эквивалента ("Отчёты", "Настройки") и автовыбора в
   // loadCurrencies (currency-ui-tweaks, design D1) — правило в одном месте:
   // только show_in_equivalent (нет поля — старый wallet-report — значит
@@ -2753,34 +2681,15 @@
     return anyShown ? list : currencyDirectory.slice();
   }
 
+  // Пилюля валюты эквивалента пересобирается целиком (список, выбранная, флаг);
+  // вызывается и после загрузки справочника, и после goReportsBack() (кнопка
+  // «Назад» меняет #eq-currency.value напрямую — пилюлю надо перерисовать).
   function renderCurrencyPickerList() {
-    var listEl = document.getElementById('currency-picker-list');
-    if (!listEl) return;
     var current = eqCurrencyValue();
-    listEl.innerHTML = eqPickerCurrencies(current)
-      .map(function (c) { return currencyRowHtml(c, c.iso_code === current); })
-      .join('');
+    pillPickerSetItems('eq-currency', eqCurrencyPillItems(current), current, current);
   }
 
-  // Кнопка-заглавие пикера — флаг + код текущей валюты (по прямому запросу);
-  // вызывается и после загрузки справочника, и после goReportsBack()
-  // (кнопка "Назад" меняет #eq-currency.value напрямую, без клика по
-  // пикеру — саму кнопку тоже надо перерисовать, иначе она молча покажет
-  // ПРЕЖНЮЮ валюту вместо восстановленной).
-  function renderCurrencyPickerButton() {
-    var el = document.getElementById('currency-picker-display');
-    if (!el) return;
-    var iso = eqCurrencyValue();
-    var c = currencyDirectory.filter(function (x) { return x.iso_code === iso; })[0];
-    el.innerHTML =
-      (c ? categoryIconHtml(c.icon_sha256, 'currency-picker-flag') : '<span class="currency-picker-flag"></span>') +
-      '<span>' + escapeHtml(iso) + '</span>';
-  }
-
-  function closeCurrencyPickerList() {
-    var listEl = document.getElementById('currency-picker-list');
-    if (listEl) listEl.hidden = true;
-  }
+  function renderCurrencyPickerButton() {} // кнопка — часть пилюли, см. renderCurrencyPickerList
 
   // Выбор валюты в пикере — по прямому запросу ("смена валюты эквивалента
   // так же обновляет данные") сразу зовёт refreshPeriod(), а не ждёт клика
@@ -2803,51 +2712,14 @@
 
   function setReportsEqCurrency(iso) {
     document.getElementById('eq-currency').value = iso;
-    renderCurrencyPickerButton();
-    renderCurrencyPickerList(); // подсветка .active — при СЛЕДУЮЩЕМ открытии список должен показывать уже ЭТУ валюту, не прежнюю
-    closeCurrencyPickerList();
+    renderCurrencyPickerList();
     refreshPeriod();
   }
 
-  // Открытие/закрытие списка — сама кнопка/список пересоздаются заново при
-  // каждом renderReports() (обычная разметка внутри app.innerHTML), поэтому
-  // слушатели на НИХ вешаются каждый раз без риска накопить копии — старые
-  // умирают вместе со старыми узлами. "Клик мимо — закрыть" отдельно, см.
-  // wireCurrencyPickerOutsideClick ниже: document переживает renderReports(),
-  // ему нужен ОДИН слушатель на всё время жизни SPA, не новый на каждый заход.
+  // Узел пилюли пересоздаётся при каждом renderReports(), слушатель вешается заново.
   function wireCurrencyPicker() {
-    var btn = document.getElementById('currency-picker-btn');
-    var listEl = document.getElementById('currency-picker-list');
-    if (!btn || !listEl) return;
-    btn.addEventListener('click', function (ev) {
-      ev.stopPropagation(); // иначе тут же сработал бы обработчик "клик мимо" ниже и сразу закрыл только что открытый список
-      listEl.hidden = !listEl.hidden;
-    });
-    listEl.addEventListener('click', function (ev) {
-      // Список внутри <label>: без preventDefault клик по строке активирует
-      // label, тот «кликает» кнопку пикера, и только что закрытый список
-      // открывается снова.
-      ev.preventDefault();
-      var row = ev.target.closest('.currency-picker-row');
-      if (row) selectCurrency(row.getAttribute('data-iso'));
-    });
-    wireCurrencyPickerOutsideClick();
-  }
-
-  var currencyPickerOutsideClickWired = false; // см. wireCurrencyPickerOutsideClick
-
-  function wireCurrencyPickerOutsideClick() {
-    if (currencyPickerOutsideClickWired) return;
-    currencyPickerOutsideClickWired = true;
-    document.addEventListener('click', function (ev) {
-      var picker = document.getElementById('currency-picker');
-      var listEl = document.getElementById('currency-picker-list');
-      // Оба ищутся заново по id, не через замыкание на узлы момента
-      // подписки — к моменту клика "Отчёты" могли перестраиваться сколько
-      // угодно раз (см. комментарий выше, почему это ОДИН слушатель на всю
-      // жизнь SPA, а не новый на каждый renderReports()).
-      if (picker && listEl && !listEl.hidden && !picker.contains(ev.target)) listEl.hidden = true;
-    });
+    var input = document.getElementById('eq-currency');
+    if (input) input.addEventListener('change', function () { selectCurrency(input.value); });
   }
 
   // Справочник валют эквивалента (GET /api/reports/currencies, по прямому
@@ -4315,7 +4187,7 @@
     opsAll.forEach(function (r) {
       if (!r.category_uuid || seen[r.category_uuid]) return;
       seen[r.category_uuid] = true;
-      list.push({ uuid: r.category_uuid, name: r.category_name });
+      list.push({ uuid: r.category_uuid, name: r.category_name, icon: r.icon_sha256 || '' });
     });
     list.sort(function (a, b) { return a.name.localeCompare(b.name, 'ru'); });
     return list;
@@ -4424,13 +4296,6 @@
     );
   }
 
-  function opsChipHtml(action, uuid, label, active) {
-    return (
-      '<button type="button" class="ops-chip' + (active ? ' active' : '') + '" data-ops-action="' + action +
-      '" data-value="' + (uuid === null ? '' : uuid) + '">' + escapeHtml(label) + '</button>'
-    );
-  }
-
   // Раскрыт ли фильтр «Операций» на телефоне (по прямому запросу — "при
   // большом числе категорий фильтр широко уходит, и его не свернуть"). Там
   // он стартует свёрнутым в одну строку-сводку (.ops-filter-summary), по тапу
@@ -4462,10 +4327,14 @@
         '" data-ops-action="type" data-value="' + t[0] + '">' + escapeHtml(t[1]) + '</button>'
       );
     }).join('');
-    var catChips = opsChipHtml('cat', null, 'Все статьи', !s.cat) +
-      opsDistinctCategories().map(function (c) { return opsChipHtml('cat', c.uuid, c.name, s.cat === c.uuid); }).join('');
-    var walChips = opsChipHtml('wal', null, 'Все кошельки', !s.wal) +
-      opsDistinctWallets().map(function (w) { return opsChipHtml('wal', w.uuid, w.name, s.wal === w.uuid); }).join('');
+    // Статьи и кошельки — единый выбор «пилюля» (иконка, поиск по буквам): чипами
+    // длинный список уезжал за экран.
+    var catPill = pillPickerHtml('ops-cat', [{ value: '', label: 'Все статьи', placeholder: true }].concat(
+      opsDistinctCategories().map(function (c) { return { value: c.uuid, label: c.name, icon: c.icon }; })), s.cat || '',
+      { ariaLabel: 'Статья' });
+    var walPill = pillPickerHtml('ops-wal', [{ value: '', label: 'Все кошельки', placeholder: true }].concat(
+      opsDistinctWallets().map(function (w) { return { value: w.uuid, label: w.name }; })), s.wal || '',
+      { ariaLabel: 'Кошелёк' });
 
     el.innerHTML =
       '<button type="button" class="ops-filter-summary" data-ops-action="toggle-filters" aria-expanded="' +
@@ -4480,8 +4349,7 @@
       '<div class="ops-seg-group">' + typeButtons + '</div>' +
       '<button type="button" class="link-btn" data-ops-action="clear">Сбросить</button>' +
       '</div>' +
-      '<div class="ops-chip-group">' + catChips + '</div>' +
-      '<div class="ops-chip-group ops-chip-group-wal">' + walChips +
+      '<div class="ops-chip-group ops-pill-group">' + catPill + walPill +
       '<span class="ops-count">Найдено ' + filteredCount + '</span>' +
       '</div>' +
       '</div>';
@@ -4718,6 +4586,14 @@
       else if (action === 'clear') { opsState.q = ''; opsState.type = 'all'; opsState.cat = null; opsState.wal = null; opsState.limit = 60; document.getElementById('ops-search').value = ''; }
       else if (action === 'select-op') { opsState.sel = opsState.sel === value ? null : value; }
       else return;
+      renderOpsBody();
+    });
+    document.getElementById('view-ops').addEventListener('change', function (ev) {
+      var id = ev.target && ev.target.id;
+      if (id !== 'ops-cat' && id !== 'ops-wal') return;
+      if (id === 'ops-cat') opsState.cat = ev.target.value || null; else opsState.wal = ev.target.value || null;
+      opsState.limit = 60;
+      opsFiltersOpen = false; // как после выбора чипа: на телефоне панель сворачивается
       renderOpsBody();
     });
     document.getElementById('ops-search').addEventListener('input', function (ev) {
@@ -5444,17 +5320,37 @@
   // Замена списка опций на месте — скрытый input остаётся тем же узлом, поэтому
   // слушатели на него (addEventListener('change')) не теряются.
   function pillPickerSetOptions(id, optionsHtml) {
+    var p = pillItemsFromOptions(optionsHtml);
+    pillPickerSetItems(id, p.items, p.selected, '');
+  }
+
+  // То же, но из готовых items (справочники, где данные уже объекты, а не <option>).
+  function pillPickerSetItems(id, items, selected, placeholder) {
     var picker = pillPickerOf(id);
     if (!picker) return;
-    var p = pillItemsFromOptions(optionsHtml);
     var cur = null;
-    p.items.forEach(function (it) { if (it.value === p.selected) cur = it; });
-    picker.querySelector('.pill-picker-rows').innerHTML = pillRowsHtml(p.items, cur);
+    items.forEach(function (it) { if (it.value === selected) cur = it; });
+    picker.querySelector('.pill-picker-rows').innerHTML = pillRowsHtml(items, cur);
     pillPickerFilter(picker, '');
     var disp = picker.querySelector('.pill-picker-display');
     disp.classList.toggle('pill-picker-placeholder', !cur || !!cur.placeholder);
-    disp.innerHTML = pillDisplayHtml(cur, '');
+    disp.innerHTML = pillDisplayHtml(cur, placeholder || '');
     picker.querySelector('input[type="hidden"]').value = cur ? cur.value : '';
+  }
+
+  // Справочник валют → items пилюли: код — подпись, название — вторая строка
+  // (поиск идёт по обоим), флаг — иконка. key — какое поле валюты станет значением.
+  function currencyPillItems(list, key) {
+    return list.map(function (c) {
+      return { value: c[key || 'iso_code'], label: c.iso_code, sub: c.name, icon: c.icon_sha256 || '' };
+    });
+  }
+
+  // Валюта эквивалента ("Отчёты", "Настройки"): пока справочник не пришёл —
+  // единственная строка с текущим кодом, чтобы кнопка не была пустой.
+  function eqCurrencyPillItems(current) {
+    var items = currencyPillItems(eqPickerCurrencies(current));
+    return items.length ? items : [{ value: current, label: current }];
   }
 
   // Подпись выбранной строки (вместо options[selectedIndex].text).
@@ -8634,7 +8530,6 @@
   var curAddFormOpen = false;   // открыта ли мини-форма "Добавить пару" (список)
   var curBaseUuid = '';         // выбранная база/квота в форме "Добавить пару" — см. curPairCurrencyPickerHtml
   var curQuoteUuid = '';
-  var curPairPickerOpen = null; // null | 'base' | 'quote' — какой из двух флаговых пикеров формы открыт
   var curDetailPairUuid = null; // null — список пар; иначе — просмотр истории курса этой пары
   var curDetailRates = null;    // [] после загрузки истории текущей пары
   var curRateFormOpen = false;  // открыта ли форма добавления/правки курса (детали)
@@ -8662,13 +8557,12 @@
   // шагов подбирает сервер. curRoutes — null (ещё не загружено) или массив
   // элементов GET /api/currency-routes; ошибка загрузки изолирована на вкладке
   // (curRoutesError), форма — состояние curRoute* (путь curRoutePath: 3–4 uuid,
-  // '' — валюта не выбрана; curRoutePickerOpen — индекс открытого пикера).
+  // '' — валюта не выбрана).
   var curRoutes = null;
   var curRoutesError = '';        // «Не удалось загрузить маршруты: …» — только на вкладке маршрутов
   var curRouteListError = '';     // ошибка удаления маршрута — строкой над таблицей
   var curRouteFormOpen = false;
   var curRoutePath = ['', '', ''];
-  var curRoutePickerOpen = null;
   var curRouteFormError = '';
 
   // Каталог популярных валют для автозаполнения формы новой валюты (D3).
@@ -8805,27 +8699,8 @@
   // input'ами — единственным источником истины для #cur-create-pair-btn
   // (см. wireCurEvents) — сам обработчик создания пары не изменился.
   function curPairCurrencyPickerHtml(kind, selectedUuid) {
-    var selected = currencyDirectory.filter(function (c) { return c.uuid === selectedUuid; })[0];
-    var buttonHtml = selected
-      ? categoryIconHtml(selected.icon_sha256, 'currency-picker-row-flag') +
-        '<span>' + escapeHtml(selected.iso_code) + '</span>'
-      : '<span class="currency-picker-row-flag"></span><span class="sub-id">Выбрать…</span>';
-    var rowsHtml = currencyDirectory.map(function (c) {
-      return '<div class="currency-picker-row' + (c.uuid === selectedUuid ? ' active' : '') + '" ' +
-        'data-pair-pick="' + kind + '" data-uuid="' + escapeHtml(c.uuid) + '">' +
-        categoryIconHtml(c.icon_sha256, 'currency-picker-row-flag') +
-        '<span class="currency-picker-row-code">' + escapeHtml(c.iso_code) + '</span>' +
-        '<span class="currency-picker-row-name">' + escapeHtml(c.name) + '</span>' +
-        '</div>';
-    }).join('');
-
-    return (
-      '<label class="currency-picker">' +
-      '<button type="button" class="currency-picker-btn" data-pair-toggle="' + kind + '">' + buttonHtml + '</button>' +
-      '<input type="hidden" id="cur-' + kind + '-select" value="' + escapeHtml(selectedUuid) + '">' +
-      '<div class="currency-picker-list"' + (curPairPickerOpen === kind ? '' : ' hidden') + '>' + rowsHtml + '</div>' +
-      '</label>'
-    );
+    return pillPickerHtml('cur-' + kind + '-select', currencyPillItems(currencyDirectory, 'uuid'), selectedUuid,
+      { placeholder: 'Выбрать…', ariaLabel: kind === 'base' ? 'Базовая валюта' : 'Котируемая валюта' });
   }
 
   function curAddFormHtml() {
@@ -9260,28 +9135,13 @@
   // Индексированный флаговый пикер пути: та же разметка, что у «Добавить пару»
   // (curPairCurrencyPickerHtml), но состояние — элемент curRoutePath[index].
   function curRoutePickerHtml(index) {
-    var selectedUuid = curRoutePath[index];
     var last = curRoutePath.length - 1;
     var title = index === 0 ? 'Из' : (index === last ? 'В' : 'Через');
-    var selected = curCurrencyByUuid(selectedUuid);
-    var buttonHtml = selected
-      ? categoryIconHtml(selected.icon_sha256, 'currency-picker-row-flag') +
-        '<span>' + escapeHtml(selected.iso_code) + '</span>'
-      : '<span class="currency-picker-row-flag"></span><span class="sub-id">Выбрать…</span>';
-    var rowsHtml = currencyDirectory.map(function (c) {
-      return '<div class="currency-picker-row' + (c.uuid === selectedUuid ? ' active' : '') + '" ' +
-        'data-route-pick="' + index + '" data-uuid="' + escapeHtml(c.uuid) + '">' +
-        categoryIconHtml(c.icon_sha256, 'currency-picker-row-flag') +
-        '<span class="currency-picker-row-code">' + escapeHtml(c.iso_code) + '</span>' +
-        '<span class="currency-picker-row-name">' + escapeHtml(c.name) + '</span>' +
-        '</div>';
-    }).join('');
     return (
       '<div class="cur-route-step"><span class="sub-id">' + title + '</span>' +
-      '<label class="currency-picker">' +
-      '<button type="button" class="currency-picker-btn" data-route-toggle="' + index + '">' + buttonHtml + '</button>' +
-      '<div class="currency-picker-list"' + (curRoutePickerOpen === index ? '' : ' hidden') + '>' + rowsHtml + '</div>' +
-      '</label></div>'
+      pillPickerHtml('cur-route-' + index, currencyPillItems(currencyDirectory, 'uuid'), curRoutePath[index],
+        { placeholder: 'Выбрать…', ariaLabel: title }) +
+      '</div>'
     );
   }
 
@@ -9665,18 +9525,29 @@
       }
     });
 
+    // Выбор валюты в пилюлях (пара, маршрут): пилюля сама показывает выбор,
+    // здесь только запоминаем его — на случай перерисовки списка.
+    root.addEventListener('change', function (ev) {
+      var id = ev.target && ev.target.id;
+      if (id === 'cur-base-select') curBaseUuid = ev.target.value;
+      else if (id === 'cur-quote-select') curQuoteUuid = ev.target.value;
+      else if (id && id.indexOf('cur-route-') === 0 && /^\d+$/.test(id.slice(10))) {
+        curRoutePath[parseInt(id.slice(10), 10)] = ev.target.value;
+        curRouteFormError = '';
+      }
+    });
+
     root.addEventListener('click', function (ev) {
       var el;
 
       if ((el = ev.target.closest('#cur-toggle-add-btn'))) {
         curAddFormOpen = !curAddFormOpen;
-        curBaseUuid = ''; curQuoteUuid = ''; curPairPickerOpen = null; // тот же дефолт, что был у пустых <option>
+        curBaseUuid = ''; curQuoteUuid = ''; // тот же дефолт, что был у пустых <option>
         renderCurList();
         return;
       }
       if (ev.target.closest('#cur-cancel-add-btn')) {
         curAddFormOpen = false;
-        curPairPickerOpen = null;
         renderCurList();
         return;
       }
@@ -9685,8 +9556,6 @@
         var tab = el.getAttribute('data-cur-tab');
         if (tab !== curTab) {
           curTab = tab;
-          curPairPickerOpen = null;
-          curRoutePickerOpen = null;
           curCurrenciesError = '';
           renderCurList();
         }
@@ -9696,33 +9565,17 @@
       if (ev.target.closest('#cur-toggle-route-btn')) {
         curRouteFormOpen = !curRouteFormOpen;
         curRoutePath = ['', '', ''];
-        curRoutePickerOpen = null;
-        curRouteFormError = '';
-        renderCurList();
-        return;
-      }
-      if ((el = ev.target.closest('[data-route-toggle]'))) {
-        var routeToggle = parseInt(el.getAttribute('data-route-toggle'), 10);
-        curRoutePickerOpen = curRoutePickerOpen === routeToggle ? null : routeToggle;
-        renderCurList();
-        return;
-      }
-      if ((el = ev.target.closest('[data-route-pick]'))) {
-        curRoutePath[parseInt(el.getAttribute('data-route-pick'), 10)] = el.getAttribute('data-uuid');
-        curRoutePickerOpen = null;
         curRouteFormError = '';
         renderCurList();
         return;
       }
       if (ev.target.closest('#cur-route-add-mid-btn')) {
         if (curRoutePath.length < 4) curRoutePath.splice(curRoutePath.length - 1, 0, '');
-        curRoutePickerOpen = null;
         renderCurList();
         return;
       }
       if (ev.target.closest('#cur-route-remove-mid-btn')) {
         if (curRoutePath.length > 3) curRoutePath.splice(curRoutePath.length - 2, 1);
-        curRoutePickerOpen = null;
         renderCurList();
         return;
       }
@@ -9809,24 +9662,6 @@
             curCurrenciesError = 'Не удалось удалить валюту: ' + currencyErrorText(err);
             renderCurCurrencies();
           });
-        return;
-      }
-      // Флаговые пикеры формы "Добавить пару" — кнопка открывает/закрывает
-      // ("тот же", что уже открыт, — закрывает; другой — переключает на
-      // себя, оба разом открытыми быть не могут), строка внутри списка
-      // выбирает валюту и закрывает список.
-      if ((el = ev.target.closest('[data-pair-toggle]'))) {
-        var toggleKind = el.getAttribute('data-pair-toggle');
-        curPairPickerOpen = curPairPickerOpen === toggleKind ? null : toggleKind;
-        renderCurList();
-        return;
-      }
-      if ((el = ev.target.closest('[data-pair-pick]'))) {
-        var pickKind = el.getAttribute('data-pair-pick');
-        var pickUuid = el.getAttribute('data-uuid');
-        if (pickKind === 'base') curBaseUuid = pickUuid; else curQuoteUuid = pickUuid;
-        curPairPickerOpen = null;
-        renderCurList();
         return;
       }
       if ((el = ev.target.closest('#cur-create-pair-btn'))) {
@@ -9954,17 +9789,6 @@
           })
           .catch(function (err) { window.alert('Не удалось сохранить курс: ' + err.message); el.disabled = false; });
         return;
-      }
-
-      // Дошли до конца — клик не попал ни в один известный элемент (в т.ч.
-      // не в сам флаговый пикер и не в его список, у обоих branch выше уже
-      // return'нулся бы) — закрываем открытый пикер, если он есть, тем же
-      // приёмом "клик мимо", что currencyPickerOutsideClickWired у пикера
-      // валюты эквивалента, но проще: этот делегирован на #cur-root, а не
-      // на document, так что срабатывает уже только на клики внутри формы.
-      if (curPairPickerOpen !== null) {
-        curPairPickerOpen = null;
-        renderCurList();
       }
     });
 
@@ -13652,18 +13476,11 @@
       // (справочник); стартовое значение — заглушка eqCurrencyPlaceholder()
       // (localStorage или EUR) — с ней "Отчёты" открываются сразу, не
       // дожидаясь ответа сети; выбор на сервере применяет applyCurrencyDirectory.
-      '<label class="currency-picker" id="currency-picker">Валюта эквивалента' +
-      '<button type="button" class="currency-picker-btn" id="currency-picker-btn">' +
-      '<span class="currency-picker-display" id="currency-picker-display"><span class="currency-picker-flag"></span><span>' +
-      escapeHtml(eqCurrencyPlaceholderIso) + '</span></span>' +
-      '<svg class="currency-picker-arrow" viewBox="0 0 10 6" width="10" height="6" aria-hidden="true">' +
-      '<path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" ' +
-      'stroke-linecap="round" stroke-linejoin="round"/></svg>' +
-      '</button>' +
-      '<input type="hidden" id="eq-currency" value="' + escapeHtml(eqCurrencyPlaceholderIso) + '">' +
-      '<div class="currency-picker-list" id="currency-picker-list" hidden></div>' +
+      '<div class="period-group-field eq-currency-field"><span>Валюта эквивалента</span>' +
+      pillPickerHtml('eq-currency', eqCurrencyPillItems(eqCurrencyPlaceholderIso), eqCurrencyPlaceholderIso,
+        { placeholder: eqCurrencyPlaceholderIso }) +
       eqCurrencySaveErrorHtml('currency-save-error') +
-      '</label>' +
+      '</div>' +
       '<label>С<input type="date" id="period-from" value="' + (periodPreferenceFrom() || defaultPeriodFromIso()) + '"></label>' +
       '<label>По<input type="date" id="period-to" value="' + (periodPreferenceTo() || defaultPeriodToIso()) + '"></label>' +
       // Период группировки графиков (по прямому запросу, 2026-09-11) — один
