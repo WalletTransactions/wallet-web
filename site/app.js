@@ -5316,6 +5316,140 @@
       '" style="background-image:url(\'/sync/blobs/' + sha256 + '\')"></span>';
   }
 
+  // --- Единый выбор «пилюля» (pill-picker) -----------------------------------
+  // По прямому запросу (2026-12-12): выбор из списка — всегда такая пилюля, а не
+  // нативный <select>. У категории и кошелька в строке стоит их иконка, список
+  // раскрывается под пилюлей, стрелка — свой SVG (нативная стрелка <select>
+  // стояла криво и ни выровнять, ни перекрасить её нельзя). Новые выборы
+  // делать только через pillPickerHtml.
+  //
+  // Значение живёт в скрытом <input id="<id>">: код вокруг читает `.value` и
+  // слушает `change` ровно так же, как у <select>; выбор строки шлёт на этот
+  // input всплывающий `change`. Кнопка — #<id>-btn. Обработчики — один набор
+  // на document (wirePillPickers), перерисовка разметки их не плодит.
+  // items: [{value, label, sub?, icon?}] — icon это icon_sha256; sub —
+  // приглушённая подпись (код валюты кошелька). Значения нет среди items —
+  // на кнопке placeholder.
+  var PILL_ARROW_SVG =
+    '<svg class="pill-picker-arrow" viewBox="0 0 10 6" width="10" height="6" aria-hidden="true">' +
+    '<path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" ' +
+    'stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+  function pillContentHtml(it, withGap) {
+    return (it.icon ? categoryIconHtml(it.icon, 'pill-picker-icon')
+      : (withGap ? '<span class="pill-picker-icon-gap"></span>' : '')) +
+      '<span class="pill-picker-text">' + escapeHtml(it.label) + '</span>' +
+      (it.sub ? '<span class="pill-picker-sub">' + escapeHtml(it.sub) + '</span>' : '');
+  }
+
+  function pillPickerHtml(id, items, selected, opts) {
+    opts = opts || {};
+    var cur = null;
+    items.forEach(function (it) { if (it.value === selected) cur = it; });
+    var anyIcon = items.some(function (it) { return !!it.icon; });
+    var rows = items.map(function (it) {
+      var on = it === cur;
+      return '<div class="pill-picker-row' + (on ? ' active' : '') + '" role="option" tabindex="-1" data-value="' +
+        escapeHtml(it.value) + '" aria-selected="' + (on ? 'true' : 'false') + '"><span class="pill-picker-content">' +
+        pillContentHtml(it, anyIcon) + '</span></div>';
+    }).join('');
+    return '<div class="pill-picker" id="' + id + '-picker">' +
+      '<button type="button" class="pill-picker-btn" id="' + id + '-btn" aria-haspopup="listbox" aria-expanded="false">' +
+      '<span class="pill-picker-display' + (cur ? '' : ' pill-picker-placeholder') + '">' +
+      (cur ? pillContentHtml(cur, false) : '<span class="pill-picker-text">' + escapeHtml(opts.placeholder || '') + '</span>') +
+      '</span>' + PILL_ARROW_SVG + '</button>' +
+      '<input type="hidden" id="' + id + '" value="' + escapeHtml(cur ? cur.value : '') + '">' +
+      '<div class="pill-picker-list" role="listbox" hidden>' + rows + '</div></div>';
+  }
+
+  function pillPickerSetOpen(picker, open) {
+    var list = picker.querySelector('.pill-picker-list');
+    var btn = picker.querySelector('.pill-picker-btn');
+    list.hidden = !open;
+    picker.classList.toggle('open', open);
+    btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open) {
+      var active = list.querySelector('.pill-picker-row.active');
+      if (active) active.scrollIntoView({ block: 'nearest' });
+    }
+  }
+
+  function pillPickerCloseAll(except) {
+    var open = document.querySelectorAll('.pill-picker.open');
+    for (var i = 0; i < open.length; i++) if (open[i] !== except) pillPickerSetOpen(open[i], false);
+  }
+
+  function pillPickerSelect(row) {
+    var picker = row.closest('.pill-picker');
+    var input = picker.querySelector('input[type="hidden"]');
+    var value = row.getAttribute('data-value');
+    var changed = input.value !== value;
+    Array.prototype.forEach.call(picker.querySelectorAll('.pill-picker-row'), function (r) {
+      var on = r === row;
+      r.classList.toggle('active', on);
+      r.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    var content = row.querySelector('.pill-picker-content').cloneNode(true);
+    var gap = content.querySelector('.pill-picker-icon-gap');
+    if (gap) gap.parentNode.removeChild(gap);
+    var disp = picker.querySelector('.pill-picker-display');
+    disp.classList.remove('pill-picker-placeholder');
+    disp.innerHTML = content.innerHTML;
+    input.value = value;
+    pillPickerSetOpen(picker, false);
+    picker.querySelector('.pill-picker-btn').focus();
+    if (changed) input.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  var pillPickersWired = false;
+
+  function wirePillPickers() {
+    if (pillPickersWired) return;
+    pillPickersWired = true;
+    document.addEventListener('click', function (ev) {
+      var t = ev.target;
+      if (!t || !t.closest) return;
+      var row = t.closest('.pill-picker-row');
+      if (row) { ev.preventDefault(); pillPickerSelect(row); return; }
+      var btn = t.closest('.pill-picker-btn');
+      if (btn) {
+        var picker = btn.closest('.pill-picker');
+        var open = !picker.classList.contains('open');
+        pillPickerCloseAll(picker);
+        pillPickerSetOpen(picker, open);
+        return;
+      }
+      if (!t.closest('.pill-picker')) pillPickerCloseAll(null);
+    });
+    document.addEventListener('keydown', function (ev) {
+      var t = ev.target;
+      var picker = t && t.closest ? t.closest('.pill-picker') : null;
+      if (!picker) return;
+      var list = picker.querySelector('.pill-picker-list');
+      if (ev.key === 'Escape' && picker.classList.contains('open')) {
+        // Escape в <dialog> закрыл бы всю форму — гасим, закрывается только список.
+        ev.preventDefault();
+        ev.stopPropagation();
+        pillPickerSetOpen(picker, false);
+        picker.querySelector('.pill-picker-btn').focus();
+        return;
+      }
+      var rows = Array.prototype.slice.call(list.querySelectorAll('.pill-picker-row'));
+      if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+        ev.preventDefault();
+        if (!picker.classList.contains('open')) pillPickerSetOpen(picker, true);
+        var at = rows.indexOf(document.activeElement);
+        if (at < 0) at = rows.indexOf(list.querySelector('.pill-picker-row.active'));
+        var next = ev.key === 'ArrowDown' ? at + 1 : at - 1;
+        if (at < 0) next = ev.key === 'ArrowDown' ? 0 : rows.length - 1;
+        if (rows[next]) { rows[next].focus(); rows[next].scrollIntoView({ block: 'nearest' }); }
+      } else if ((ev.key === 'Enter' || ev.key === ' ') && t.classList.contains('pill-picker-row')) {
+        ev.preventDefault();
+        pillPickerSelect(t);
+      }
+    }, true);
+  }
+
   function renderStructureResult(data) {
     var el = document.getElementById('structure-result');
     if (data.categories.length === 0) {
@@ -6326,14 +6460,17 @@
     var list = [];
     data.items.forEach(function (it) {
       var u = it.row.category_uuid;
-      if (u && !seen[u]) { seen[u] = true; list.push({ uuid: u, name: it.row.category_name || '—' }); }
+      if (u && !seen[u]) { seen[u] = true; list.push({ uuid: u, name: it.row.category_name || '—', icon: it.row.icon_sha256 || '' }); }
     });
     if (paceCat && !seen[paceCat]) {
       var nm = '';
+      var ic = '';
       if (lastStructureData) {
-        lastStructureData.categories.forEach(function (c) { if (c.account_uuid === paceCat) nm = c.account_name; });
+        lastStructureData.categories.forEach(function (c) {
+          if (c.account_uuid === paceCat) { nm = c.account_name; ic = c.icon_sha256 || ''; }
+        });
       }
-      list.push({ uuid: paceCat, name: nm || 'Категория' });
+      list.push({ uuid: paceCat, name: nm || 'Категория', icon: ic });
     }
     list.sort(function (a, b) { return a.name.localeCompare(b.name, 'ru'); });
     return list;
@@ -6527,11 +6664,11 @@
     var el = document.getElementById('pace-body');
     if (!el || !paceModel) return;
     var m = paceModel;
-    var catOpts = '<option value="">Все категории</option>' + m.cats.map(function (c) {
-      return '<option value="' + escapeHtml(c.uuid) + '"' + (c.uuid === paceCat ? ' selected' : '') + '>' + escapeHtml(c.name) + '</option>';
-    }).join('');
-    var toolbar = '<div class="pace-toolbar"><label for="pace-cat">Категория</label>' +
-      '<select id="pace-cat">' + catOpts + '</select></div>';
+    var catItems = [{ value: '', label: 'Все категории' }].concat(m.cats.map(function (c) {
+      return { value: c.uuid, label: c.name, icon: c.icon };
+    }));
+    var toolbar = '<div class="pace-toolbar"><span>Категория</span>' +
+      pillPickerHtml('pace-cat', catItems, paceCat) + '</div>';
     var caption = toolbar + '<div class="pace-month">Месяц: ' + RU_MONTH_FULL[m.sel.m] + ' ' + m.sel.y + '</div>';
     if (m.state === 'future') {
       el.innerHTML = caption + '<p class="wallet-empty">Этот месяц ещё не начался.</p>';
@@ -10870,6 +11007,13 @@
     });
   }
 
+  // Строки пилюли «Кошелёк»/«Статья»: иконка счёта, у кошелька ещё код валюты.
+  function opPillItems(accounts, withIso) {
+    return accounts.map(function (a) {
+      return { value: a.uuid, label: a.name, sub: withIso ? (a.iso_code || '') : '', icon: a.icon_sha256 || '' };
+    });
+  }
+
   function opFindIn(list, uuid) {
     if (!uuid) return null;
     for (var i = 0; i < list.length; i++) if (list[i].uuid === uuid) return list[i];
@@ -10922,10 +11066,10 @@
       '<input type="text" inputmode="decimal" id="op-amount" autocomplete="off" value="' + escapeHtml(f.amount) + '">' +
       '<span class="ai-currency" id="op-currency">' + escapeHtml(wallet ? wallet.iso_code : '—') + '</span>' +
       '</span><span class="ai-field-hint" id="op-amount-hint" hidden></span></label>' +
-      '<label class="ai-field">Кошелёк<select id="op-wallet">' +
-      aiOptionsHtml(opWallets(), f.walletUuid, [], null, 'Выберите кошелёк') + '</select></label>' +
-      '<label class="ai-field">Статья<select id="op-category">' +
-      aiOptionsHtml(opCategories(f.type), f.categoryUuid, [], null, 'Выберите статью') + '</select></label>' +
+      '<div class="ai-field">Кошелёк' +
+      pillPickerHtml('op-wallet', opPillItems(opWallets(), true), f.walletUuid, { placeholder: 'Выберите кошелёк' }) + '</div>' +
+      '<div class="ai-field">Статья' +
+      pillPickerHtml('op-category', opPillItems(opCategories(f.type), false), f.categoryUuid, { placeholder: 'Выберите статью' }) + '</div>' +
       '<label class="ai-field">Дата и время<span class="ai-datetime-row">' +
       '<input type="date" id="op-date" value="' + escapeHtml(f.date) + '">' +
       '<input type="time" id="op-time" value="' + escapeHtml(f.time) + '">' +
@@ -14623,5 +14767,6 @@
   }
 
   initVersionBadge();
+  wirePillPickers();
   boot();
 })();

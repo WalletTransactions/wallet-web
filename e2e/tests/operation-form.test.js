@@ -57,13 +57,13 @@ async function openForm(page) {
 async function fill(page, { type, amount, wallet, category, comment }) {
   if (type === 'income') await page.locator('[data-op-type="income"]').click();
   if (amount !== undefined) await page.locator('#op-amount').fill(amount);
-  if (wallet) await page.locator('#op-wallet').selectOption(wallet);
-  if (category) await page.locator('#op-category').selectOption(category);
+  if (wallet) await lib.pillSelect(page, 'op-wallet', wallet);
+  if (category) await lib.pillSelect(page, 'op-category', category);
   if (comment !== undefined) await page.locator('#op-comment').fill(comment);
 }
 
 async function options(page, selector) {
-  return (await page.locator(selector + ' option').allTextContents()).map((s) => s.trim());
+  return lib.pillLabels(page, selector.replace('#', ''));
 }
 
 // Подмена справочника: category_kind у статей и долговой кошелёк.
@@ -173,7 +173,8 @@ test('проверка полей: сумма, знаки после запят�
   assert.ok(await save.isEnabled(), 'корректная сумма');
   assert.strictEqual(await page.locator('#op-currency').innerText(), 'USD');
 
-  await page.locator('#op-category').selectOption('');
+  // Смена типа сбрасывает статью расхода — без статьи записать нельзя.
+  await page.locator('[data-op-type="income"]').click();
   assert.ok(await save.isDisabled(), 'без статьи нельзя');
   await page.close();
 });
@@ -254,7 +255,7 @@ test('ошибки сервера: читатель, удалённая стат
   assert.strictEqual(await page.locator('#op-amount').inputValue(), '9');
   assert.strictEqual(await page.locator('#op-comment').inputValue(), 'мой коммент');
   // Подмена не удаляла статью на сервере, поэтому она осталась выбранной; выбираем снова на всякий случай.
-  await page.locator('#op-category').selectOption(seed.expense.uuid);
+  await lib.pillSelect(page, 'op-category', seed.expense.uuid);
 
   await save.click();
   await page.getByText('Не удалось записать, попробуйте ещё раз').waitFor();
