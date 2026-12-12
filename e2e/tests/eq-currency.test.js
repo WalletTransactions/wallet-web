@@ -82,7 +82,7 @@ async function openReports(opts) {
   await page.goto('/');
   await page.waitForSelector('#reports-title', { timeout: 15000 });
   // Справочник применён — список пикера заполнен.
-  await page.waitForFunction(() => document.querySelectorAll('#currency-picker-list .currency-picker-row').length > 0,
+  await page.waitForFunction(() => document.querySelectorAll('#eq-currency-picker .pill-picker-row').length > 1,
     null, { timeout: 15000 });
   return { page, puts, eqRequests };
 }
@@ -101,8 +101,8 @@ async function settle(page) {
 }
 
 async function openReportsPicker(page) {
-  if (!(await page.locator('#currency-picker-btn').isVisible())) await page.locator('#period-summary-btn').click();
-  await page.locator('#currency-picker-btn').click();
+  if (!(await page.locator('#eq-currency-btn').isVisible())) await page.locator('#period-summary-btn').click();
+  await page.locator('#eq-currency-btn').click();
 }
 
 test('заглушка до справочника — localStorage или EUR, не USD', async (t) => {
@@ -114,7 +114,7 @@ test('заглушка до справочника — localStorage или EUR, 
   await page.goto('/');
   await page.waitForSelector('#reports-title', { timeout: 15000 });
   assert.strictEqual(await eqValue(page), 'EUR');
-  assert.match(await page.locator('#currency-picker-display').innerText(), /EUR/);
+  assert.match(await page.locator('#eq-currency-btn').innerText(), /EUR/);
   await page.close();
 });
 
@@ -189,8 +189,8 @@ test('выбор в пикере «Отчётов» уходит PUT и в local
   if (skipReason) return t.skip(skipReason);
   const { page, puts, eqRequests } = await openReports({ stored: 'EUR', preferred: 'EUR' });
   await openReportsPicker(page);
-  await page.locator('#currency-picker-list .currency-picker-row[data-iso="RUB"]').click();
-  assert.ok(await page.locator('#currency-picker-list').isHidden(), 'список закрылся');
+  await page.locator('#eq-currency-picker .pill-picker-row[data-value="RUB"]').click();
+  assert.ok(await page.locator('#eq-currency-picker .pill-picker-list').isHidden(), 'список закрылся');
   await settle(page);
   assert.deepStrictEqual(puts, [{ eq_currency: 'RUB' }]);
   assert.strictEqual(await stored(page), 'RUB');
@@ -203,7 +203,7 @@ test('«Отчёты»: сервер не сохранил — выбор ост
   if (skipReason) return t.skip(skipReason);
   const { page, puts } = await openReports({ stored: 'EUR', preferred: 'EUR', putStatus: 500 });
   await openReportsPicker(page);
-  await page.locator('#currency-picker-list .currency-picker-row[data-iso="RUB"]').click();
+  await page.locator('#eq-currency-picker .pill-picker-row[data-value="RUB"]').click();
   await page.locator('#currency-save-error').waitFor({ state: 'visible', timeout: 5000 });
   assert.strictEqual(await page.locator('#currency-save-error').innerText(), SAVE_ERROR);
   assert.deepStrictEqual(puts, [{ eq_currency: 'RUB' }]);
@@ -216,10 +216,10 @@ test('«Настройки»: смена валюты — PUT, флаг и ко�
   if (skipReason) return t.skip(skipReason);
   const { page, puts } = await openReports({ stored: 'RUB', preferred: 'RUB' });
   await page.locator('#settings-link-btn').click();
-  await page.locator('#settings-currency-picker-btn').click();
-  await page.locator('#settings-currency-picker-list .currency-picker-row[data-iso="EUR"]').click();
-  assert.ok(await page.locator('#settings-currency-picker-list').isHidden(), 'список закрылся');
-  assert.match(await page.locator('#settings-currency-picker-display').innerText(), /EUR/);
+  await page.locator('#settings-currency-btn').click();
+  await page.locator('#settings-currency-picker .pill-picker-row[data-value="EUR"]').click();
+  assert.ok(await page.locator('#settings-currency-picker .pill-picker-list').isHidden(), 'список закрылся');
+  assert.match(await page.locator('#settings-currency-btn').innerText(), /EUR/);
   await settle(page);
   assert.deepStrictEqual(puts, [{ eq_currency: 'EUR' }]);
   assert.strictEqual(await stored(page), 'EUR');
@@ -231,15 +231,15 @@ test('«Настройки»: сервер не сохранил — выбор 
   if (skipReason) return t.skip(skipReason);
   const { page } = await openReports({ stored: 'RUB', preferred: 'RUB', putStatus: 500 });
   await page.locator('#settings-link-btn').click();
-  await page.locator('#settings-currency-picker-btn').click();
-  await page.locator('#settings-currency-picker-list .currency-picker-row[data-iso="EUR"]').click();
+  await page.locator('#settings-currency-btn').click();
+  await page.locator('#settings-currency-picker .pill-picker-row[data-value="EUR"]').click();
   await page.locator('#settings-currency-save-error').waitFor({ state: 'visible', timeout: 5000 });
   assert.strictEqual(await page.locator('#settings-currency-save-error').innerText(), SAVE_ERROR);
-  assert.match(await page.locator('#settings-currency-picker-display').innerText(), /EUR/);
+  assert.match(await page.locator('#settings-currency-btn').innerText(), /EUR/);
   assert.strictEqual(await stored(page), 'EUR');
   // Назад на «Отчёты»: сервер (RUB) не перекрывает выбор после неудачного PUT.
   await page.locator('#settings-back-btn').click();
-  await page.waitForFunction(() => document.querySelectorAll('#currency-picker-list .currency-picker-row').length > 0);
+  await page.waitForFunction(() => document.querySelectorAll('#eq-currency-picker .pill-picker-row').length > 1);
   await settle(page);
   assert.strictEqual(await eqValue(page), 'EUR');
   await page.close();
