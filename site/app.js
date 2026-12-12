@@ -5377,7 +5377,11 @@
       '<span class="pill-picker-display' + (empty ? ' pill-picker-placeholder' : '') + '">' +
       pillDisplayHtml(cur, opts.placeholder) + '</span>' + PILL_ARROW_SVG + '</button>' +
       '<input type="hidden" id="' + id + '" value="' + escapeHtml(cur ? cur.value : '') + '"' + (opts.attrs || '') + '>' +
-      '<div class="pill-picker-list" role="listbox" hidden>' + pillRowsHtml(items, cur) + '</div></div>';
+      '<div class="pill-picker-list" hidden>' +
+      '<div class="pill-picker-search"><input type="text" class="pill-picker-q" placeholder="Поиск…" ' +
+      'autocomplete="off" spellcheck="false" aria-label="Поиск по списку"></div>' +
+      '<div class="pill-picker-rows" role="listbox">' + pillRowsHtml(items, cur) + '</div>' +
+      '<div class="pill-picker-none" hidden>Ничего не найдено</div></div></div>';
   }
 
   // Готовые <option>/<optgroup> → items и выбранное значение (как у <select>:
@@ -5445,7 +5449,8 @@
     var p = pillItemsFromOptions(optionsHtml);
     var cur = null;
     p.items.forEach(function (it) { if (it.value === p.selected) cur = it; });
-    picker.querySelector('.pill-picker-list').innerHTML = pillRowsHtml(p.items, cur);
+    picker.querySelector('.pill-picker-rows').innerHTML = pillRowsHtml(p.items, cur);
+    pillPickerFilter(picker, '');
     var disp = picker.querySelector('.pill-picker-display');
     disp.classList.toggle('pill-picker-placeholder', !cur || !!cur.placeholder);
     disp.innerHTML = pillDisplayHtml(cur, '');
@@ -5465,7 +5470,9 @@
     var below = window.innerHeight - rect.bottom - 12;
     var up = below < 220 && rect.top > below;
     list.style.minWidth = rect.width + 'px';
-    list.style.maxHeight = Math.max(120, Math.min(280, (up ? rect.top : below) - 6)) + 'px';
+    // Высота строк = доступное место минус поле поиска и отступы.
+    picker.querySelector('.pill-picker-rows').style.maxHeight =
+      (Math.max(160, Math.min(320, (up ? rect.top : below) - 6)) - 56) + 'px';
     list.style.left = '0px';
     list.style.top = '0px';
     list.style.bottom = '';
@@ -5483,23 +5490,66 @@
   // Показать строку, прокручивая только сам список: scrollIntoView крутил бы ещё
   // и страницу, а прокрутка страницы закрывает список (см. wirePillPickers).
   function pillRowReveal(row) {
-    var list = row.parentNode;
+    var list = row.closest('.pill-picker-rows');
     if (row.offsetTop < list.scrollTop) list.scrollTop = row.offsetTop - 6;
     else if (row.offsetTop + row.offsetHeight > list.scrollTop + list.clientHeight) {
       list.scrollTop = row.offsetTop + row.offsetHeight - list.clientHeight + 6;
     }
   }
 
+  function pillNorm(str) {
+    return String(str).toLowerCase().replace(/ё/g, 'е');
+  }
+
+  function pillVisibleRows(picker) {
+    return Array.prototype.filter.call(picker.querySelectorAll('.pill-picker-row'), function (r) { return !r.hidden; });
+  }
+
+  // «Курсор» списка (клавиатура): подсвеченная строка, Enter выбирает её.
+  function pillPickerHl(picker, row) {
+    Array.prototype.forEach.call(picker.querySelectorAll('.pill-picker-row.hl'), function (r) { r.classList.remove('hl'); });
+    if (row) { row.classList.add('hl'); pillRowReveal(row); }
+  }
+
+  // Фильтр по введённым буквам: подстрока без учёта регистра и ё/е — по названию
+  // и по подписи (код валюты). Заголовки групп без подходящих строк прячутся.
+  function pillPickerFilter(picker, query) {
+    var q = pillNorm(query.trim());
+    var group = null;
+    var groupShown = false;
+    var any = false;
+    Array.prototype.forEach.call(picker.querySelector('.pill-picker-rows').children, function (n) {
+      if (n.classList.contains('pill-picker-group')) {
+        if (group) group.hidden = !groupShown;
+        group = n;
+        groupShown = false;
+        return;
+      }
+      var show = !q || pillNorm(n.textContent).indexOf(q) >= 0;
+      n.hidden = !show;
+      if (show) { groupShown = true; any = true; }
+    });
+    if (group) group.hidden = !groupShown;
+    picker.querySelector('.pill-picker-none').hidden = any;
+    var first = pillVisibleRows(picker)[0] || null;
+    pillPickerHl(picker, q ? first : (picker.querySelector('.pill-picker-row.active') || null));
+  }
+
   function pillPickerSetOpen(picker, open) {
     var list = picker.querySelector('.pill-picker-list');
     var btn = picker.querySelector('.pill-picker-btn');
+    var q = picker.querySelector('.pill-picker-q');
     list.hidden = !open;
     picker.classList.toggle('open', open);
     btn.setAttribute('aria-expanded', open ? 'true' : 'false');
     if (open) {
+      q.value = '';
+      pillPickerFilter(picker, '');
       pillPickerPlace(picker);
-      var active = list.querySelector('.pill-picker-row.active');
+      var active = picker.querySelector('.pill-picker-row.active');
       if (active) pillRowReveal(active);
+      // На телефоне фокус в поле поднял бы клавиатуру поверх списка — там поиск по касанию.
+      if (!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches)) q.focus({ preventScroll: true });
     }
   }
 
@@ -5546,31 +5596,51 @@
       pillPickerCloseAll(null);
     }, true);
     window.addEventListener('resize', function () { pillPickerCloseAll(null); });
+    // Поле поиска внутри списка: фильтр по буквам. Ввод и change поля гасим здесь же,
+    // в capture, — иначе их примут за правку поля формы (обработчики на корне экранов).
+    document.addEventListener('input', function (ev) {
+      var t = ev.target;
+      if (!t.classList || !t.classList.contains('pill-picker-q')) return;
+      ev.stopPropagation();
+      pillPickerFilter(t.closest('.pill-picker'), t.value);
+    }, true);
+    document.addEventListener('change', function (ev) {
+      if (ev.target.classList && ev.target.classList.contains('pill-picker-q')) ev.stopPropagation();
+    }, true);
     document.addEventListener('keydown', function (ev) {
       var t = ev.target;
       var picker = t && t.closest ? t.closest('.pill-picker') : null;
       if (!picker) return;
-      var list = picker.querySelector('.pill-picker-list');
-      if (ev.key === 'Escape' && picker.classList.contains('open')) {
+      var open = picker.classList.contains('open');
+      var isBtn = t.classList.contains('pill-picker-btn');
+      if (ev.key === 'Escape' && open) {
         // Escape в <dialog> закрыл бы всю форму — гасим, закрывается только список.
         ev.preventDefault();
         ev.stopPropagation();
         pillPickerSetOpen(picker, false);
-        picker.querySelector('.pill-picker-btn').focus();
-        return;
-      }
-      var rows = Array.prototype.slice.call(list.querySelectorAll('.pill-picker-row'));
-      if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+        picker.querySelector('.pill-picker-btn').focus({ preventScroll: true });
+      } else if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
         ev.preventDefault();
-        if (!picker.classList.contains('open')) pillPickerSetOpen(picker, true);
-        var at = rows.indexOf(document.activeElement);
-        if (at < 0) at = rows.indexOf(list.querySelector('.pill-picker-row.active'));
-        var next = ev.key === 'ArrowDown' ? at + 1 : at - 1;
-        if (at < 0) next = ev.key === 'ArrowDown' ? 0 : rows.length - 1;
-        if (rows[next]) { rows[next].focus({ preventScroll: true }); pillRowReveal(rows[next]); }
-      } else if ((ev.key === 'Enter' || ev.key === ' ') && t.classList.contains('pill-picker-row')) {
+        ev.stopPropagation();
+        if (!open) { pillPickerCloseAll(picker); pillPickerSetOpen(picker, true); return; }
+        var rows = pillVisibleRows(picker);
+        if (!rows.length) return;
+        var at = rows.indexOf(picker.querySelector('.pill-picker-row.hl'));
+        var next = ev.key === 'ArrowDown' ? Math.min(rows.length - 1, at + 1) : Math.max(0, at < 0 ? 0 : at - 1);
+        pillPickerHl(picker, rows[next]);
+      } else if (ev.key === 'Enter' && open) {
+        // Enter в поле поиска не должен отправлять форму («Записать» в диалоге).
         ev.preventDefault();
-        pillPickerSelect(t);
+        ev.stopPropagation();
+        var hl = picker.querySelector('.pill-picker-row.hl');
+        if (hl && !hl.hidden) pillPickerSelect(hl);
+      } else if (ev.key === 'Tab' && open) {
+        pillPickerSetOpen(picker, false);
+      } else if (isBtn && !open && ev.key.length === 1 && ev.key !== ' ' && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+        // Печать на пилюле открывает список и сразу идёт в поиск (фокус переезжает
+        // в поле до того, как символ вставится).
+        pillPickerCloseAll(picker);
+        pillPickerSetOpen(picker, true);
       }
     }, true);
   }

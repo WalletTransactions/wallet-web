@@ -320,14 +320,25 @@ tr.device-current { background: var(--sand2); }
 .pill-picker.open .pill-picker-arrow { transform: rotate(180deg); }
 .pill-picker-list {
   position: fixed; z-index: 1000; width: max-content; /* top/left/min-width/max-height — из JS (pillPickerPlace) */
-  max-width: min(360px, 88vw); max-height: 280px; overflow-y: auto; box-sizing: border-box;
+  max-width: min(360px, 88vw); display: flex; flex-direction: column; box-sizing: border-box;
   background: var(--surf); border: 1px solid var(--l14); border-radius: 14px;
   box-shadow: 0 10px 28px rgba(0, 0, 0, .16); padding: 6px;
 }
 .pill-picker-list[hidden] { display: none; }
+.pill-picker-rows { overflow-y: auto; min-height: 0; max-height: 232px; }
+.pill-picker-row[hidden], .pill-picker-group[hidden], .pill-picker-none[hidden] { display: none; }
+.pill-picker-search { padding: 0 0 6px; }
+/* Три класса — перебить `.st-row input[type="text"]` и подобные правила полей формы. */
+.pill-picker .pill-picker-list input.pill-picker-q {
+  display: block; width: 100%; height: 32px; box-sizing: border-box; padding: 0 12px; margin: 0;
+  border: 1px solid var(--l14); border-radius: 999px; background: var(--bg); color: var(--ink);
+  font-family: inherit; font-size: 13px; font-weight: 500; outline: none;
+}
+.pill-picker .pill-picker-list input.pill-picker-q:focus { border-color: var(--acc); }
+.pill-picker-none { padding: 10px; font-size: 13px; color: var(--ink4); text-align: center; }
 .pill-picker-row { display: flex; align-items: center; padding: 6px 10px; border-radius: 10px; cursor: pointer; outline: none; color: var(--ink); font-size: 14px; }
 .pill-picker-content { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.pill-picker-row:hover, .pill-picker-row:focus-visible { background: var(--sand2); }
+.pill-picker-row:hover, .pill-picker-row.hl { background: var(--sand2); }
 .pill-picker-row.active { background: var(--sand3); font-weight: 700; }
 /* Варианты: строка таблицы выписки (compact), ошибка поля, недоступный, заголовок группы,
    поля шапки «Отчётов» и заголовков секций. */
@@ -2102,4 +2113,8 @@ body.chat-available #version-badge { right: 88px; }
   .heat-name span { max-width: 80px; }
   .rh-row { grid-template-columns: minmax(56px, 84px) repeat(7, minmax(0, 1fr)); gap: 2px; }
   .rh-cell { font-size: 10px; min-height: 28px; }
+}
+
+@media (max-width: 720px) {
+  .pill-picker .pill-picker-list input.pill-picker-q { font-size: 16px; } /* 16px — без зума iOS */
 }

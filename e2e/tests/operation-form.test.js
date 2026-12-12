@@ -135,6 +135,37 @@ test('кошельки без долговых, статьи — по типу �
   await page.close();
 });
 
+test('пилюля: ввод букв фильтрует список, Enter выбирает, Esc закрывает только список', async (t) => {
+  if (skipReason) return t.skip(skipReason);
+  const page = await ctx.context.newPage();
+  await openForm(page);
+  const rows = page.locator('#op-category-picker .pill-picker-row:not([hidden])');
+  // Форма перерисовывается, когда пришли счета, — до этого фокус на пилюле не удержать.
+  await page.locator('#op-category-picker .pill-picker-row').first().waitFor({ state: 'attached' });
+
+  // Печать прямо на пилюле открывает список и идёт в поиск.
+  await page.locator('#op-category-btn').focus();
+  await page.keyboard.type('zzz'); // латиницей: кириллицу Playwright вставляет без клавишных событий
+  await page.locator('#op-category-picker .pill-picker-none:not([hidden])').waitFor();
+  assert.strictEqual(await rows.count(), 0, 'по «zzz» ничего нет');
+
+  await page.locator('#op-category-picker .pill-picker-q').fill(seed.expense.name.slice(-3).toUpperCase());
+  assert.strictEqual(await rows.count(), 1, 'регистр не важен');
+  assert.strictEqual((await rows.first().innerText()).trim(), seed.expense.name);
+
+  await page.keyboard.press('Enter');
+  assert.strictEqual(await page.locator('#op-category').inputValue(), seed.expense.uuid, 'Enter выбрал строку');
+  assert.ok(await page.locator('#op-dialog').evaluate((d) => d.open), 'Enter не отправил и не закрыл форму');
+  assert.strictEqual(await page.locator('#op-category-picker.open').count(), 0, 'список закрылся');
+
+  // Esc закрывает только список.
+  await page.locator('#op-category-btn').click();
+  await page.keyboard.press('Escape');
+  assert.strictEqual(await page.locator('#op-category-picker.open').count(), 0);
+  assert.ok(await page.locator('#op-dialog').evaluate((d) => d.open), 'форма осталась');
+  await page.close();
+});
+
 test('без category_kind в ответе предлагаются все статьи', async (t) => {
   if (skipReason) return t.skip(skipReason);
   const page = await ctx.context.newPage();
