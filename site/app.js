@@ -7529,6 +7529,17 @@
   // (новый период) — тот же приём, что у opsState.q в "Списке операций".
   var walletQuery = '';
 
+  // «Скрыть архивные» — необязательный фильтр таблицы «Кошельки и остатки»; выбор
+  // запоминается в браузере (по умолчанию архивные видны, как раньше). KPI и
+  // «Состояние по валюте» от него не зависят: они и так считают архивные отдельно.
+  var WALLET_HIDE_ARCHIVED_KEY = 'walletHideArchived';
+  function walletHideArchived() {
+    try { return localStorage.getItem(WALLET_HIDE_ARCHIVED_KEY) === '1'; } catch (e) { return false; }
+  }
+  function setWalletHideArchived(on) {
+    try { localStorage.setItem(WALLET_HIDE_ARCHIVED_KEY, on ? '1' : '0'); } catch (e) { /* приватный режим */ }
+  }
+
   // Последние построенные строки (см. buildWalletRows) — клик по заголовку
   // сортировки/ввод в поиск пересортировывают и перефильтровывают ИХ, без
   // повторного похода в сеть (те же данные периода не изменились).
@@ -7702,9 +7713,14 @@
       return;
     }
     var q = walletQuery.trim().toLowerCase();
-    var filtered = walletRowsData.filter(function (r) { return walletMatchesQuery(r, q); });
+    var hideArch = walletHideArchived();
+    var filtered = walletRowsData.filter(function (r) {
+      return !(hideArch && r.w.is_archived) && walletMatchesQuery(r, q);
+    });
     if (!filtered.length) {
-      el.innerHTML = '<p class="wallet-empty">Ничего не найдено по запросу «' + escapeHtml(walletQuery.trim()) + '».</p>';
+      el.innerHTML = q
+        ? '<p class="wallet-empty">Ничего не найдено по запросу «' + escapeHtml(walletQuery.trim()) + '».</p>'
+        : '<p class="wallet-empty">Все кошельки архивные — уберите «Скрыть архивные», чтобы их увидеть.</p>';
       return;
     }
     // Капитальные активы — отдельной группой «Капитал» после ликвидных;
@@ -8006,6 +8022,13 @@
     if (searchEl) {
       searchEl.addEventListener('input', function () {
         walletQuery = searchEl.value;
+        renderWalletRowsFromCache();
+      });
+    }
+    var hideArchEl = document.getElementById('wallet-hide-archived');
+    if (hideArchEl) {
+      hideArchEl.addEventListener('change', function () {
+        setWalletHideArchived(hideArchEl.checked);
         renderWalletRowsFromCache();
       });
     }
@@ -13626,6 +13649,8 @@
       '<section class="report-section">' +
       '<div class="wallet-search-row">' +
       '<input type="text" id="wallet-search" placeholder="Кошелёк, тип или валюта (например EUR)">' +
+      '<label class="wallet-hide-arch"><input type="checkbox" id="wallet-hide-archived"' +
+      (walletHideArchived() ? ' checked' : '') + '> Скрыть архивные</label>' +
       '</div>' +
       '<div class="wallet-table-head" id="wallet-table-head">' +
       '<span></span>' +
