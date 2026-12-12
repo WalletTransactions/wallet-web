@@ -6857,6 +6857,52 @@
   var W2_DAY_NAMES = ['понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота', 'воскресенье'];
   var W2_DAY_DATIVE = ['понедельникам', 'вторникам', 'средам', 'четвергам', 'пятницам', 'субботам', 'воскресеньям'];
 
+  // Режим сравнения «Сравнить с» — один на все разделы («Обзор», «Что изменилось»,
+  // «Средний чек»), запоминается в браузере; по умолчанию — предыдущий период
+  // (без сравнения разделы «Что изменилось»/«Средний чек» пусты).
+  var CMP_MODE_KEY = 'reportsCmpMode';
+  var CMP_MODES = ['none', 'prev', 'year'];
+  var CMP_PILL_IDS = ['structure-cmp-mode', 'change-cmp-mode', 'check-cmp-mode'];
+
+  function getCmpModePreference() {
+    try {
+      var v = localStorage.getItem(CMP_MODE_KEY);
+      return CMP_MODES.indexOf(v) >= 0 ? v : 'prev';
+    } catch (e) {
+      return 'prev';
+    }
+  }
+
+  function setCmpModePreference(mode) {
+    try { localStorage.setItem(CMP_MODE_KEY, mode); } catch (e) { /* приватный режим */ }
+  }
+
+  // Режим из адреса при загрузке страницы (F5, ссылка): renderReports() строит пилюли
+  // и первый запрос сразу под него, а не под сохранённый выбор.
+  var cmpModeFromUrl = null;
+
+  function cmpPillHtml(id) {
+    var cur = cmpModeFromUrl || getCmpModePreference();
+    function opt(v, label) { return '<option value="' + v + '"' + (v === cur ? ' selected' : '') + '>' + label + '</option>'; }
+    return '<div class="section-head-select"><span>Сравнить с</span>' + pillSelectHtml(id,
+      opt('none', 'Без сравнения') + opt('prev', 'Предыдущим периодом') + opt('year', 'Тем же периодом год назад')) + '</div>';
+  }
+
+  // Выбор в любой из пилюль: остальные подтягиваются, выбор запоминается, отчёты
+  // перезапрашиваются. structure-cmp-mode остаётся единственным источником истины.
+  function wireCmpPills() {
+    CMP_PILL_IDS.forEach(function (id) {
+      var input = document.getElementById(id);
+      if (!input) return;
+      input.addEventListener('change', function () {
+        CMP_PILL_IDS.forEach(function (other) { if (other !== id) pillPickerSetValue(other, input.value); });
+        setCmpModePreference(input.value);
+        replaceReportsUrlState(reportsView); // адрес не должен держать прежний режим — F5 его вернул бы
+        refreshPeriod();
+      });
+    });
+  }
+
   // Период сравнения — тот же, что считает «Обзор» (режим один на все разделы).
   function w2Cmp(p) {
     var mode = document.getElementById('structure-cmp-mode').value;
@@ -13045,7 +13091,7 @@
       periodFrom: params.from,
       periodTo: params.to,
       eqCurrency: params.eq || eqCurrencyPlaceholder(),
-      cmpMode: params.cmp || 'none',
+      cmpMode: params.cmp || getCmpModePreference(),
       paceCat: m[1] === 'pace' ? params.cat || '' : '',
       aiImport: m[1] === 'ai' && m[2] ? m[2] : '',
     };
@@ -13081,7 +13127,7 @@
     document.getElementById('period-from').value = state.periodFrom;
     document.getElementById('period-to').value = state.periodTo;
     document.getElementById('eq-currency').value = state.eqCurrency;
-    pillPickerSetValue('structure-cmp-mode', state.cmpMode);
+    CMP_PILL_IDS.forEach(function (id) { pillPickerSetValue(id, state.cmpMode); });
     paceCat = state.paceCat || '';
     // Пикер валюты не читает #eq-currency сам по себе (это просто hidden
     // input, см. renderReports) — кнопку/список надо перерисовать явно,
@@ -13556,10 +13602,7 @@
       '<section class="report-section">' +
       '<div class="section-head"><h2>Что изменилось сильнее всего</h2>' +
       '<button type="button" class="link-btn" id="overview-all-changes" hidden>Все изменения →</button>' +
-      '<div class="section-head-select"><span>Сравнить с</span>' + pillSelectHtml('structure-cmp-mode',
-        '<option value="none">Без сравнения</option>' +
-        '<option value="prev">Предыдущим периодом</option>' +
-        '<option value="year">Тем же периодом год назад</option>') + '</div></div>' +
+      cmpPillHtml('structure-cmp-mode') + '</div>' +
       '<div id="overview-moves"><p class="sub">Загрузка…</p></div>' +
       '</section>' +
       '</div>' +
@@ -13639,10 +13682,10 @@
       '<section class="report-section"><div id="rhythm-body"><p class="sub">Загрузка…</p></div></section>' +
       '</div>' +
       '<div id="view-change" hidden>' +
-      '<section class="report-section"><div id="change-body"><p class="sub">Загрузка…</p></div></section>' +
+      '<section class="report-section"><div class="section-head"><h2>Сравнение периодов</h2>' + cmpPillHtml('change-cmp-mode') + '</div><div id="change-body"><p class="sub">Загрузка…</p></div></section>' +
       '</div>' +
       '<div id="view-check" hidden>' +
-      '<section class="report-section"><div id="check-body"><p class="sub">Загрузка…</p></div></section>' +
+      '<section class="report-section"><div class="section-head"><h2>Сравнение периодов</h2>' + cmpPillHtml('check-cmp-mode') + '</div><div id="check-body"><p class="sub">Загрузка…</p></div></section>' +
       '</div>' +
       '<div id="view-wal" hidden>' +
       '<div class="kpi-grid" id="wallet-kpis"><p class="sub">Загрузка…</p></div>' +
@@ -13835,7 +13878,7 @@
     // с уже закэшированным ключом, а всё, что от cmp-режима не зависит
     // (график по месяцам, "Список операций", "Категории"...), заново
     // перезапрашивать незачем.
-    document.getElementById('structure-cmp-mode').addEventListener('change', refreshPeriod);
+    wireCmpPills();
 
     document.getElementById('overview-struct-link').addEventListener('click', function () {
       pushReportsHistory();
@@ -14789,7 +14832,9 @@
             // редкого пути.
             var restored = parseReportsHash(location.hash);
             isApplyingHistoryState = true;
+            cmpModeFromUrl = restored ? restored.cmpMode : null;
             renderReports();
+            cmpModeFromUrl = null;
             isApplyingHistoryState = false;
             if (restored) applyReportsHistoryState(restored);
             // Одна запись истории, отражающая РЕАЛЬНО показанный экран — см.
