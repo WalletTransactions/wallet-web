@@ -2100,6 +2100,70 @@
     }
   }
 
+  // Поля <input type="date"> показывают дату в порядке ОС/браузера (12/01/2026),
+  // а не в выбранном «Формате даты». Подменяем только отображение: пока поле не в
+  // фокусе, родной текст скрыт, а поверх (background-image, SVG с текстом) стоит
+  // formatDate(value). В фокусе — родное поле для ввода и календарь. Значение,
+  // события и value="yyyy-mm-dd" не меняются. Только Chromium (есть
+  // ::-webkit-datetime-edit): в остальных браузерах оставляем как есть, чтобы не
+  // было двойного текста.
+  var DATE_FMT_PLACEHOLDER = { dmy: 'дд.мм.гггг', ymd: 'гггг-мм-дд', mdy: 'мм/дд/гггг' };
+  var DATE_FMT_SUPPORTED = (function () {
+    try { return !!(window.CSS && CSS.supports && CSS.supports('selector(::-webkit-datetime-edit)')); } catch (e) { return false; }
+  })();
+
+  function refreshDateFmt(el) {
+    var cs = window.getComputedStyle(el);
+    var v = el.value;
+    var text = v ? formatDate(v) : (DATE_FMT_PLACEHOLDER[getDateFormatPreference()] || DATE_FMT_PLACEHOLDER.dmy);
+    var color = v ? cs.color : '#a19786';
+    var x = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.borderLeftWidth) || 0) + 1;
+    var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="40">' +
+      '<text x="' + x + '" y="20" dominant-baseline="central" font-family="' + cs.fontFamily.replace(/"/g, "'") +
+      '" font-size="' + cs.fontSize + '" fill="' + color + '">' + escapeHtml(text) + '</text></svg>';
+    el.style.backgroundImage = 'url("data:image/svg+xml,' + encodeURIComponent(svg) + '")';
+  }
+
+  function enhanceDateInput(el) {
+    if (!DATE_FMT_SUPPORTED || el.getAttribute('data-date-fmt')) return;
+    el.setAttribute('data-date-fmt', '1');
+    el.classList.add('date-fmt');
+    var desc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+    Object.defineProperty(el, 'value', {
+      configurable: true,
+      get: function () { return desc.get.call(el); },
+      set: function (x) { desc.set.call(el, x); refreshDateFmt(el); },
+    });
+    ['input', 'change', 'blur'].forEach(function (t) { el.addEventListener(t, function () { refreshDateFmt(el); }); });
+    refreshDateFmt(el);
+  }
+
+  function enhanceDateInputsIn(root) {
+    if (!root.querySelectorAll) return;
+    if (root.matches && root.matches('input[type="date"]')) enhanceDateInput(root);
+    var list = root.querySelectorAll('input[type="date"]');
+    for (var i = 0; i < list.length; i++) enhanceDateInput(list[i]);
+  }
+
+  function refreshAllDateInputs() {
+    var list = document.querySelectorAll('input.date-fmt');
+    for (var i = 0; i < list.length; i++) refreshDateFmt(list[i]);
+  }
+
+  function startDateInputEnhancer() {
+    if (!DATE_FMT_SUPPORTED) return;
+    enhanceDateInputsIn(document.body);
+    new MutationObserver(function (muts) {
+      muts.forEach(function (m) {
+        for (var i = 0; i < m.addedNodes.length; i++) {
+          if (m.addedNodes[i].nodeType === 1) enhanceDateInputsIn(m.addedNodes[i]);
+        }
+      });
+    }).observe(document.body, { childList: true, subtree: true });
+  }
+  if (document.body) startDateInputEnhancer();
+  else document.addEventListener('DOMContentLoaded', startDateInputEnhancer);
+
   // Момент (ISO 8601 с поясом, обычно UTC) → дата в МЕСТНОМ поясе браузера в
   // формате из "Формата даты" и, при withTime, " ЧЧ:ММ". formatDate сам
   // отрезает первые 10 символов ISO-строки, т.е. берёт дату по UTC: для
@@ -2178,11 +2242,11 @@
       '<section class="report-section">' +
       '<h2>Формат даты</h2>' +
       '<p class="sub">Как показывать даты в списках, таблицах и на графике курсов — запоминается в этом ' +
-      'браузере. На поля выбора даты (календарь) не влияет — там формат всегда задаёт браузер.</p>' +
-      '<div class="settings-date-format"><span>Формат</span>' + pillSelectHtml('settings-date-format',
-        '<option value="dmy">31.12.2026</option>' +
-        '<option value="ymd">2026-12-31</option>' +
-        '<option value="mdy">12/31/2026</option>') + '</div>' +
+      'браузере. Применяется и к полям выбора даты (когда поле не редактируется).</p>' +
+      '<div class="seg" id="settings-date-format" role="radiogroup" aria-label="Формат даты">' +
+      [['dmy', '31.12.2026'], ['ymd', '2026-12-31'], ['mdy', '12/31/2026']].map(function (o) {
+        return '<button type="button" class="seg-opt" role="radio" data-fmt="' + o[0] + '">' + o[1] + '</button>';
+      }).join('') + '</div>' +
       '</section>' +
       '<div id="settings-password-slot"></div>' +
       '<section class="report-section">' +
@@ -2210,10 +2274,22 @@
     renderSettingsCurrencyPickerList();
     wireSettingsCurrencyPicker();
 
-    var dateFormatSelect = document.getElementById('settings-date-format');
-    pillPickerSetValue('settings-date-format', getDateFormatPreference());
-    dateFormatSelect.addEventListener('change', function () {
-      setDateFormatPreference(dateFormatSelect.value);
+    var dateFormatSeg = document.getElementById('settings-date-format');
+    function markDateFormat() {
+      var cur = getDateFormatPreference();
+      Array.prototype.forEach.call(dateFormatSeg.querySelectorAll('.seg-opt'), function (b) {
+        var on = b.getAttribute('data-fmt') === cur;
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-checked', on ? 'true' : 'false');
+      });
+    }
+    markDateFormat();
+    dateFormatSeg.addEventListener('click', function (ev) {
+      var b = ev.target.closest ? ev.target.closest('.seg-opt') : null;
+      if (!b) return;
+      setDateFormatPreference(b.getAttribute('data-fmt'));
+      markDateFormat();
+      refreshAllDateInputs();
     });
 
     downloadSettingsCurrencyDirectory();

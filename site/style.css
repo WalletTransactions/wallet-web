@@ -2128,3 +2128,14 @@ body.chat-available #version-badge { right: 88px; }
 @media (max-width: 720px) {
   .pill-picker .pill-picker-list input.pill-picker-q { font-size: 16px; } /* 16px — без зума iOS */
 }
+
+/* Переключатель формата даты (Настройки): три варианта на общей подложке. */
+.seg { display: inline-flex; gap: 4px; padding: 4px; border-radius: 999px; background: var(--sand2); border: 1px solid var(--l14); max-width: 100%; flex-wrap: wrap; }
+.seg-opt { border: 0; background: transparent; color: var(--ink3); font-family: inherit; font-size: 14px; font-weight: 500; padding: 7px 16px; border-radius: 999px; cursor: pointer; }
+.seg-opt:hover { color: var(--ink); }
+.seg-opt.active { background: var(--surf); color: var(--ink); font-weight: 600; box-shadow: 0 1px 3px rgba(0, 0, 0, .12); }
+.seg-opt:focus-visible { outline: 2px solid var(--acc); outline-offset: 1px; }
+/* Поля даты в выбранном «Формате даты»: родной текст скрыт, пока поле не в фокусе (см. app.js, enhanceDateInput). */
+input.date-fmt:not(:focus)::-webkit-datetime-edit { opacity: 0; }
+input.date-fmt:not(:focus) { background-repeat: no-repeat; background-position: 0 50%; background-size: 400px 40px; }
+input.date-fmt:focus { background-image: none !important; }
