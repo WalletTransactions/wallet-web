@@ -6159,7 +6159,8 @@
     return head;
   }
 
-  function w1FlowModel(income, structure) {
+  function w1FlowModel(income, structure, iconMap) {
+    iconMap = iconMap || {};
     var missing = 0;
     var incMap = {};
     var incList = [];
@@ -6168,7 +6169,7 @@
       if (isNaN(v)) { missing++; return; }
       var s = incMap[a.account_uuid];
       if (!s) {
-        s = incMap[a.account_uuid] = { uuid: a.account_uuid, name: a.account_name, value: 0, icon: a.icon_sha256 || '' };
+        s = incMap[a.account_uuid] = { uuid: a.account_uuid, name: a.account_name, value: 0, icon: a.icon_sha256 || iconMap[a.account_uuid] || '' };
         incList.push(s);
       }
       s.value += v;
@@ -6180,7 +6181,7 @@
     structure.categories.forEach(function (c) {
       var v = parseFloat(c.amount_eq);
       if (isNaN(v)) { missing++; return; }
-      if (v > 0) targets.push({ uuid: c.account_uuid, name: c.account_name, value: v, icon: c.icon_sha256 || '' });
+      if (v > 0) targets.push({ uuid: c.account_uuid, name: c.account_name, value: v, icon: c.icon_sha256 || iconMap[c.account_uuid] || '' });
     });
     targets.sort(function (a, b) { return b.value - a.value; });
     targets.forEach(function (t, i) { t.color = treemapTileColor(i); });
@@ -6217,6 +6218,7 @@
   // Иконки узла: у обычного — одна, у «Остальных» — до трёх стопкой, каждая
   // следующая закрывает четверть предыдущей. Возвращает ширину стопки и разметку.
   var FLOW_ICON = 16;
+  var FLOW_MIN_NODE = 16; // каждый узел достаточно высок для иконки и подписи
   var flowIconSeq = 0;
   function w1FlowIconsOf(n) {
     return n.icons && n.icons.length ? n.icons : (n.icon ? [n.icon] : []);
@@ -6244,7 +6246,7 @@
     var iconSvg = '';
     if (h >= 12) {
       var lx = side === 'left' ? x - 6 : x + 20;
-      var icons = h >= FLOW_ICON ? w1FlowIconsOf(n) : [];
+      var icons = w1FlowIconsOf(n);
       if (icons.length) {
         var ic = w1FlowIconsSvg(icons, lx, y, h, side === 'left');
         iconSvg = ic.svg;
@@ -6280,7 +6282,7 @@
     var yL = 0, cL = 0, yR = 0, cR = 0;
     m.left.forEach(function (n) {
       var t = n.value * scale;
-      var h = Math.max(3, t);
+      var h = Math.max(FLOW_MIN_NODE, t);
       ribbons += w1Ribbon(xL + NW, yL, t, xC1, cL, t, n.color);
       nodes += w1FlowNodeSvg(n, xL, yL, h, 'left', m.total);
       yL += h + GAP;
@@ -6288,7 +6290,7 @@
     });
     m.right.forEach(function (n) {
       var t = n.value * scale;
-      var h = Math.max(3, t);
+      var h = Math.max(FLOW_MIN_NODE, t);
       ribbons += w1Ribbon(xC2, cR, t, xR, yR, t, n.color);
       nodes += w1FlowNodeSvg(n, xR, yR, h, 'right', m.total);
       yR += h + GAP;
@@ -6353,10 +6355,14 @@
     Promise.all([
       fetchReport('income', { from: from, to: to, eq_currency: p.eq }),
       fetchReport('expense-structure', { from: from, to: to, eq_currency: p.eq }),
+      // Иконки категорий дохода в /income не приходят — берём из справочника счетов (кэш).
+      fetchReport('accounts', {}).catch(function () { return null; }),
     ])
       .then(function (res) {
         if (token !== w1Tokens.flow || !res[0] || !res[1]) return;
-        renderFlow(w1FlowModel(res[0], res[1]));
+        var iconMap = {};
+        ((res[2] && res[2].accounts) || []).forEach(function (a) { if (a.icon_sha256) iconMap[a.uuid] = a.icon_sha256; });
+        renderFlow(w1FlowModel(res[0], res[1], iconMap));
       })
       .catch(function (err) {
         if (token !== w1Tokens.flow) return;
