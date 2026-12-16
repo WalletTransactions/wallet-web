@@ -5985,8 +5985,13 @@
   // месяца» строится как на «Обзоре» — заголовок и строки со значками линий.
   function w1ShowHint(text, ev, html) {
     var el = w1Hint();
-    if (html) el.innerHTML = html; else el.textContent = text;
-    el.hidden = false;
+    // Тот же текст не переписываем на каждом mousemove: пересборка узла даёт перерисовку и мерцание.
+    var key = html ? 'h:' + html : 't:' + text;
+    if (el.getAttribute('data-key') !== key) {
+      if (html) el.innerHTML = html; else el.textContent = text;
+      el.setAttribute('data-key', key);
+    }
+    if (el.hidden) el.hidden = false;
     var x = ev.clientX + 14;
     var y = ev.clientY + 14;
     var w = el.offsetWidth;
@@ -5999,7 +6004,7 @@
 
   function w1HideHint() {
     var el = document.getElementById('w1-hint');
-    if (el) el.hidden = true;
+    if (el && !el.hidden) el.hidden = true;
   }
 
   // Множество uuid категорий Transfer (system_kind = 1) из GET /api/reports/accounts
@@ -6254,8 +6259,13 @@
         '</text>';
     }
     var clickable = !!n.uuid;
+    // Невидимая зона наведения от подписи до полоски: без неё курсор между полоской
+    // и подписью (и по краям высокого узла) гасил подсказку и она мигала.
+    var hitW = 200;
+    var hitX = side === 'left' ? x + 14 - hitW : x;
+    var hit = '<rect class="flow-hit" x="' + hitX + '" y="' + w1R1(y) + '" width="' + hitW + '" height="' + w1R1(h) + '" fill="transparent"/>';
     return '<g class="flow-node' + (clickable ? ' w1-click' : '') + '" data-hint="' + escapeHtml(hint) + '"' +
-      (clickable ? ' data-w1-cat="' + escapeHtml(n.uuid) + '"' : '') + '>' +
+      (clickable ? ' data-w1-cat="' + escapeHtml(n.uuid) + '"' : '') + '>' + hit +
       '<rect x="' + x + '" y="' + w1R1(y) + '" width="14" height="' + w1R1(h) + '" rx="2" fill="' + n.color + '"/>' +
       iconSvg + label + '</g>';
   }
