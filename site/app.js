@@ -5660,15 +5660,21 @@
   // вне запрошенного окна теоретически невозможны (сервис сам режет по
   // from/to), но пропущенный индекс на всякий случай просто пропускает такую
   // строку, а не роняет всю агрегацию.
-  function buildCatsFromOperations(rows) {
+  function buildCatsFromOperations(rows, transferSet) {
     var groupBy = groupByValue();
     var idxByStart = {};
     catsBuckets.forEach(function (b, i) { idxByStart[b] = i; });
     var byUuid = {};
     rows.forEach(function (r) {
-      if (r.kind !== 'expense' || !r.category_uuid) return;
+      if (!r.category_uuid) return;
+      // Transfer — как в «Структуре расходов»: расход (нога кошелёк → Transfer)
+      // минус приход (Transfer → кошелёк) = итог конвертации; приходные ноги
+      // других категорий здесь не нужны.
+      var isTransfer = !!(transferSet && transferSet[r.category_uuid]);
+      if (r.kind !== 'expense' && !(isTransfer && r.kind === 'income')) return;
       var eq = parseFloat(r.amount_eq);
       if (isNaN(eq)) return;
+      if (r.kind === 'income') eq = -eq;
       var idx = idxByStart[bucketStart(r.date.slice(0, 10), groupBy)];
       if (idx === undefined) return;
       var c = byUuid[r.category_uuid];
@@ -5680,7 +5686,12 @@
       }
       c.monthly[idx] += eq;
     });
-    var list = Object.keys(byUuid).map(function (u) { return byUuid[u]; });
+    // Как в структуре: Transfer виден, только если за окно конвертация в минус.
+    var list = Object.keys(byUuid).map(function (u) { return byUuid[u]; })
+      .filter(function (c) {
+        if (!(transferSet && transferSet[c.uuid])) return true;
+        return c.monthly.reduce(function (a, b) { return a + b; }, 0) > 0.005;
+      });
     list.forEach(function (c) {
       c.cur = c.monthly.slice(catsSplitIndex).reduce(function (a, b) { return a + b; }, 0);
       c.prev = c.monthly.slice(0, catsSplitIndex).reduce(function (a, b) { return a + b; }, 0);
@@ -5859,13 +5870,17 @@
     catsBuckets = buildBuckets(win.prevFrom, win.curTo, groupBy);
     catsSplitIndex = bucketSplitIndex(catsBuckets, win.curFrom);
 
-    fetchAllOperations({
-      from: win.prevFrom + 'T00:00:00', to: win.curTo + 'T23:59:59', eq_currency: eqCurrencyValue(),
-    })
-      .then(function (data) {
-        if (!data) return;
+    Promise.all([
+      fetchAllOperations({
+        from: win.prevFrom + 'T00:00:00', to: win.curTo + 'T23:59:59', eq_currency: eqCurrencyValue(),
+      }),
+      w1LoadTransferSet(),
+    ])
+      .then(function (res) {
+        var data = res[0];
+        if (!data || !res[1]) return;
         catsIncomplete = data.incomplete;
-        buildCatsFromOperations(data.operations);
+        buildCatsFromOperations(data.operations, res[1]);
         // Автовыбор — самая крупная категория; при переключении карточкой/
         // поиском (см. wireCatsEvents) выбор остаётся, пока категория ещё
         // встречается в данных нового периода, иначе сбрасывается на самую
@@ -6132,7 +6147,10 @@
     var head = list.slice(0, max);
     var rest = 0;
     list.slice(max).forEach(function (n) { rest += n.value; });
-    head.push({ uuid: null, name: restName, value: rest, color: restColor });
+    // Топ-3 свёрнутых узлов — иконки стопкой на «Остальных» (список уже по убыванию).
+    var icons = list.slice(max).map(function (n) { return n.icon; })
+      .filter(function (i) { return !!i; }).slice(0, 3);
+    head.push({ uuid: null, name: restName, value: rest, color: restColor, icons: icons });
     return head;
   }
 
@@ -6145,7 +6163,7 @@
       if (isNaN(v)) { missing++; return; }
       var s = incMap[a.account_uuid];
       if (!s) {
-        s = incMap[a.account_uuid] = { uuid: a.account_uuid, name: a.account_name, value: 0 };
+        s = incMap[a.account_uuid] = { uuid: a.account_uuid, name: a.account_name, value: 0, icon: a.icon_sha256 || '' };
         incList.push(s);
       }
       s.value += v;
@@ -6157,7 +6175,7 @@
     structure.categories.forEach(function (c) {
       var v = parseFloat(c.amount_eq);
       if (isNaN(v)) { missing++; return; }
-      if (v > 0) targets.push({ uuid: c.account_uuid, name: c.account_name, value: v });
+      if (v > 0) targets.push({ uuid: c.account_uuid, name: c.account_name, value: v, icon: c.icon_sha256 || '' });
     });
     targets.sort(function (a, b) { return b.value - a.value; });
     targets.forEach(function (t, i) { t.color = treemapTileColor(i); });
@@ -6191,11 +6209,42 @@
       ' Z" fill="' + color + '" fill-opacity="0.35" pointer-events="none"/>';
   }
 
+  // Иконки узла: у обычного — одна, у «Остальных» — до трёх стопкой, каждая
+  // следующая закрывает четверть предыдущей. Возвращает ширину стопки и разметку.
+  var FLOW_ICON = 16;
+  var flowIconSeq = 0;
+  function w1FlowIconsOf(n) {
+    return n.icons && n.icons.length ? n.icons : (n.icon ? [n.icon] : []);
+  }
+  function w1FlowIconsSvg(icons, x, y, h, rtl) {
+    var step = FLOW_ICON * 0.75;
+    var width = FLOW_ICON + (icons.length - 1) * step;
+    var x0 = rtl ? x - width : x;
+    var cy = y + h / 2;
+    var out = '';
+    icons.forEach(function (sha, i) {
+      var cx = x0 + i * step + FLOW_ICON / 2;
+      var id = 'flow-ic-' + (++flowIconSeq);
+      out += '<clipPath id="' + id + '"><circle cx="' + w1R1(cx) + '" cy="' + w1R1(cy) + '" r="' + FLOW_ICON / 2 + '"/></clipPath>' +
+        '<circle cx="' + w1R1(cx) + '" cy="' + w1R1(cy) + '" r="' + (FLOW_ICON / 2 + 1) + '" fill="var(--sand2)" stroke="var(--bg, #fff)" stroke-width="1"/>' +
+        '<image href="/sync/blobs/' + escapeHtml(sha) + '" x="' + w1R1(cx - FLOW_ICON / 2) + '" y="' + w1R1(cy - FLOW_ICON / 2) +
+        '" width="' + FLOW_ICON + '" height="' + FLOW_ICON + '" clip-path="url(#' + id + ')"/>';
+    });
+    return { width: width, svg: out };
+  }
+
   function w1FlowNodeSvg(n, x, y, h, side, total) {
     var hint = n.name + ' — ' + w1MoneyPlain(n.value) + ' (' + w1Pct(n.value, total) + '%)';
     var label = '';
+    var iconSvg = '';
     if (h >= 12) {
       var lx = side === 'left' ? x - 6 : x + 20;
+      var icons = h >= FLOW_ICON ? w1FlowIconsOf(n) : [];
+      if (icons.length) {
+        var ic = w1FlowIconsSvg(icons, lx, y, h, side === 'left');
+        iconSvg = ic.svg;
+        lx += (side === 'left' ? -1 : 1) * (ic.width + 5);
+      }
       var anchor = side === 'left' ? 'end' : 'start';
       var two = h >= 24;
       var ty = y + h / 2 + (two ? -2 : 4);
@@ -6208,7 +6257,7 @@
     return '<g class="flow-node' + (clickable ? ' w1-click' : '') + '" data-hint="' + escapeHtml(hint) + '"' +
       (clickable ? ' data-w1-cat="' + escapeHtml(n.uuid) + '"' : '') + '>' +
       '<rect x="' + x + '" y="' + w1R1(y) + '" width="14" height="' + w1R1(h) + '" rx="2" fill="' + n.color + '"/>' +
-      label + '</g>';
+      iconSvg + label + '</g>';
   }
 
   function w1FlowSvg(m) {
@@ -6249,7 +6298,9 @@
       var clickable = !!n.uuid;
       return '<div class="flow-row' + (clickable ? ' w1-click' : '') + '"' +
         (clickable ? ' data-w1-cat="' + escapeHtml(n.uuid) + '"' : '') + '>' +
-        '<span class="flow-row-name">' + escapeHtml(n.name) + '</span>' +
+        '<span class="flow-row-name">' + w1FlowIconsOf(n).map(function (i, k) {
+          return categoryIconHtml(i, 'flow-row-icon' + (k ? ' flow-row-icon-over' : ''));
+        }).join('') + escapeHtml(n.name) + '</span>' +
         '<span class="flow-row-sum">' + w1Money(n.value) + ' · ' + w1Pct(n.value, m.total) + '%</span>' +
         '<div class="reports-bar"><div class="reports-bar-fill" style="width:' + Math.min(100, (n.value / m.total) * 100).toFixed(1) +
         '%;background:' + n.color + '"></div></div></div>';
