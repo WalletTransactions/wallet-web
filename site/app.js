@@ -5983,7 +5983,16 @@
 
   // html — необязательная готовая разметка (уже экранированная): подсказка «Темпа
   // месяца» строится как на «Обзоре» — заголовок и строки со значками линий.
+  var w1HideTimer = null;
+  // Гасим с короткой задержкой: курсор, переходящий между соседними узлами,
+  // на миг оказывается «в пустоте» — без задержки подсказка мигала.
+  function w1HideHintSoon() {
+    if (w1HideTimer) return;
+    w1HideTimer = setTimeout(function () { w1HideTimer = null; w1HideHint(); }, 120);
+  }
+
   function w1ShowHint(text, ev, html) {
+    if (w1HideTimer) { clearTimeout(w1HideTimer); w1HideTimer = null; }
     var el = w1Hint();
     // Тот же текст не переписываем на каждом mousemove: пересборка узла даёт перерисовку и мерцание.
     var key = html ? 'h:' + html : 't:' + text;
@@ -6003,6 +6012,7 @@
   }
 
   function w1HideHint() {
+    if (w1HideTimer) { clearTimeout(w1HideTimer); w1HideTimer = null; }
     var el = document.getElementById('w1-hint');
     if (el && !el.hidden) el.hidden = true;
   }
@@ -6110,7 +6120,7 @@
       root.addEventListener('mousemove', function (ev) {
         var el = ev.target.closest ? ev.target.closest('[data-hint]') : null;
         if (el && root.contains(el)) w1ShowHint(el.getAttribute('data-hint'), ev);
-        else if (!(ev.target.closest && ev.target.closest('#pace-svg'))) w1HideHint(); // график «Темпа» ведёт свою подсказку сам
+        else if (!(ev.target.closest && ev.target.closest('#pace-svg'))) w1HideHintSoon(); // график «Темпа» ведёт свою подсказку сам
       });
       root.addEventListener('mouseleave', w1HideHint);
       root.addEventListener('click', function (ev) {
@@ -6265,7 +6275,7 @@
     // и подписью (и по краям высокого узла) гасил подсказку и она мигала.
     var hitW = 200;
     var hitX = side === 'left' ? x + 14 - hitW : x;
-    var hit = '<rect class="flow-hit" x="' + hitX + '" y="' + w1R1(y) + '" width="' + hitW + '" height="' + w1R1(h) + '" fill="transparent"/>';
+    var hit = '<rect class="flow-hit" x="' + hitX + '" y="' + w1R1(y - 4) + '" width="' + hitW + '" height="' + w1R1(h + 8) + '" fill="transparent"/>'; // ±4 = половина зазора между узлами: зоны смыкаются
     return '<g class="flow-node' + (clickable ? ' w1-click' : '') + '" data-hint="' + escapeHtml(hint) + '"' +
       (clickable ? ' data-w1-cat="' + escapeHtml(n.uuid) + '"' : '') + '>' + hit +
       '<rect x="' + x + '" y="' + w1R1(y) + '" width="14" height="' + w1R1(h) + '" rx="2" fill="' + n.color + '"/>' +
