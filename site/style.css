@@ -960,7 +960,6 @@ tr.device-current { background: var(--sand2); }
    EUR) — тот же инпут, что и .ops-search-row у "Списка операций". */
 .wallet-search-row { margin-bottom: 12px; }
 .wallet-hide-arch { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 13px; color: var(--ink4); cursor: pointer; width: fit-content; }
-.wallet-search-row .wallet-hide-arch input { width: auto; height: auto; margin: 0; accent-color: var(--acc); }
 .wallet-search-row input {
   width: 100%; box-sizing: border-box; height: 40px; border-radius: 999px; border: 1.5px solid var(--l14);
   background: var(--bg); padding: 0 16px; font-family: inherit; font-size: 14px; color: var(--ink); outline: none;
@@ -1717,18 +1716,19 @@ tr.device-current { background: var(--sand2); }
 .st-row .invalid { border-color: var(--exp) !important; background: var(--exp-tint) !important; }
 .st-c-check { padding-top: 7px; }
 /* Нативный чекбокс белый и выбивается из палитры: рисуем свой — прозрачный
-   под цвет строки, при выборе заливка акцентом с галочкой. */
-.st-c-check input[type="checkbox"] {
+   под цвет фона, при выборе заливка акцентом с галочкой. Для всех чекбоксов приложения; :not(#cb) — только ради
+   специфичности, чтобы не проиграть полевым правилам `.cur-field input` и т.п. */
+input[type="checkbox"]:not(#cb) {
   -webkit-appearance: none; appearance: none; margin: 0; width: 18px; height: 18px; flex: none;
   border: 1.5px solid var(--ink5); border-radius: 5px; background: transparent; cursor: pointer;
   background-repeat: no-repeat; background-position: center; background-size: 12px 12px;
 }
-.st-c-check input[type="checkbox"]:checked {
+input[type="checkbox"]:not(#cb):checked {
   background-color: var(--acc); border-color: var(--acc);
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.2 6.3l2.6 2.6 5-5.4' fill='none' stroke='%23fff8ec' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
-.st-c-check input[type="checkbox"]:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
-.st-c-check input[type="checkbox"]:disabled { opacity: .4; cursor: default; }
+input[type="checkbox"]:not(#cb):focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+input[type="checkbox"]:not(#cb):disabled { opacity: .4; cursor: default; }
 .st-c-desc { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .st-desc-line { display: flex; align-items: center; gap: 6px; min-height: 32px; }
 .st-desc { font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
