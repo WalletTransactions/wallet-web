@@ -1955,6 +1955,8 @@ body.chat-available #version-badge { right: 88px; }
 .flow-narrow { display: none; }
 .flow-narrow h3 { margin: 14px 0 6px; font-size: 13px; color: var(--ink4); }
 .flow-row { padding: 6px 0; }
+.flow-row-icon { width: 18px; height: 18px; vertical-align: middle; margin-right: 6px; }
+.flow-row-icon-over { margin-left: -10px; margin-right: 6px; box-shadow: 0 0 0 1px var(--bg); }
 .flow-row-name { font-size: 13px; color: var(--ink2); margin-right: 8px; overflow-wrap: anywhere; }
 .flow-row-sum { font-size: 12.5px; font-weight: 700; color: var(--ink); float: right; }
 @media (max-width: 720px) {
