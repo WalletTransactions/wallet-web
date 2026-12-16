@@ -2624,6 +2624,44 @@
   // тремя, а не троилась.
   var reportsInFlight = {};
 
+  // Предел одновременных запросов /api/reports/* — из /config.json (nginx, значение берётся из
+  // WEB_REPORTS_MAX_CONCURRENCY, entrypoint/42-web-config.sh). 0 или файла нет — без предела,
+  // как раньше. На медленном хосте (Raspberry Pi 1, одно ядро) пачка из 8–10 параллельных
+  // отчётов не укладывается в таймаут гейтвея и мешает друг другу: с пределом 1 они идут
+  // по очереди (FIFO) (wallet-api#71). Предел действует на сетевые запросы; кэш и reportsInFlight
+  // выше по стеку, их он не трогает.
+  var webConfigPromise = null;
+  function loadWebConfig() {
+    if (!webConfigPromise) {
+      webConfigPromise = fetch('/config.json', { cache: 'no-store' })
+        .then(function (res) { return res.ok ? res.json() : {}; })
+        .catch(function () { return {}; });
+    }
+    return webConfigPromise;
+  }
+  var reportsLimiter = { running: 0, queue: [] };
+  function pumpReportsQueue(max) {
+    while (reportsLimiter.running < max && reportsLimiter.queue.length > 0) {
+      reportsLimiter.running++;
+      reportsLimiter.queue.shift()();
+    }
+  }
+  function limitedReportFetch(url, options) {
+    return loadWebConfig().then(function (cfg) {
+      var max = parseInt(cfg && cfg.reports_max_concurrency, 10) || 0;
+      if (max <= 0) return apiFetch(url, options);
+      return new Promise(function (resolve, reject) {
+        reportsLimiter.queue.push(function () {
+          apiFetch(url, options).then(resolve, reject).finally(function () {
+            reportsLimiter.running--;
+            pumpReportsQueue(max);
+          });
+        });
+        pumpReportsQueue(max);
+      });
+    });
+  }
+
   function fetchReport(path, params) {
     // "Посмотреть как клиент" — единственная точка, где as_user_id
     // подмешивается в запрос (см. viewAsUser выше): копия params, не мутация
@@ -2643,7 +2681,7 @@
     if (reportsCache.hasOwnProperty(cacheKey)) return Promise.resolve(reportsCache[cacheKey]);
     if (reportsInFlight.hasOwnProperty(cacheKey)) return reportsInFlight[cacheKey];
 
-    var promise = apiFetch('/api/reports/' + path + '?' + query, { credentials: 'include' })
+    var promise = limitedReportFetch('/api/reports/' + path + '?' + query, { credentials: 'include' })
       .then(function (res) {
         if (res.status === 401) {
           renderLogin(); // refresh тоже не спас — сессия реально кончилась
