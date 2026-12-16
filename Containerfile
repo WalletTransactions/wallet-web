@@ -37,6 +37,10 @@ RUN v="$(tr -d '[:space:]' < /tmp/VERSION)" \
         "${APP_BUILD:-$v-dev}" "$GIT_COMMIT" "$v" > /etc/nginx/version.json.in \
  && rm /tmp/VERSION
 COPY --chmod=0755 entrypoint/40-version-json.sh /docker-entrypoint.d/40-version-json.sh
+# Настройки клиента (WEB_REPORTS_MAX_CONCURRENCY) → /etc/nginx/config.json; значение по умолчанию —
+# чтобы nginx -t проходил и без entrypoint.
+RUN echo '{"reports_max_concurrency":0}' > /etc/nginx/config.json
+COPY --chmod=0755 entrypoint/42-web-config.sh /docker-entrypoint.d/42-web-config.sh
 
 # Взаимный TLS внутри контура (change add-internal-mtls, задача 7.5): слушатель nginx выбирает
 # entrypoint при старте по INTERNAL_MTLS. Значения по умолчанию — чтобы `nginx -t` проходил и
