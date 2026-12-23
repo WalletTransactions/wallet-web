@@ -10274,6 +10274,9 @@
   var docsAttempt = 0; // токен запроса: ответ после ухода с экрана выбрасывается
   var docsResult = null; // { answer, sources } из POST /api/docs/ask
   var docsError = '';
+  var docsLive = ''; // текст, пришедший потоком до события done
+  var docsLivePaint = false; // перерисовка уже назначена на ближайший кадр
+  var docsAbort = null; // AbortController идущего вопроса
 
   function setDocsNavVisible(visible) {
     var group = document.getElementById('nav-group-docs');
@@ -10315,6 +10318,9 @@
   // Ушли с экрана — вопрос, ответ и запрос в полёте забываются.
   function docsReset() {
     docsAttempt++;
+    if (docsAbort) docsAbort.abort(); // сервер прервёт генерацию
+    docsAbort = null;
+    docsLive = '';
     docsQuestion = '';
     docsBusy = false;
     docsResult = null;
@@ -10497,6 +10503,18 @@
   function renderDocsResult() {
     var box = document.getElementById('docs-result');
     if (!box) return;
+    // Экранный диктор читает готовый ответ, а не каждый кусок.
+    box.setAttribute('aria-busy', docsBusy ? 'true' : 'false');
+    if (docsBusy && docsLive) {
+      // Меняется только текст: прокрутка карточки не сбивается.
+      var liveEl = document.getElementById('docs-answer-text');
+      if (!liveEl) {
+        box.innerHTML = '<div class="docs-answer"><div class="docs-answer-text" id="docs-answer-text"></div></div>';
+        liveEl = document.getElementById('docs-answer-text');
+      }
+      liveEl.innerHTML = docsMarkdownHtml(docsLive);
+      return;
+    }
     if (docsBusy) {
       box.innerHTML = '<div class="ai-status"><span class="ai-spinner" aria-hidden="true"></span>Ищу ответ…</div>';
       return;
@@ -10511,6 +10529,8 @@
       return;
     }
     var lines = docsSourceLines(docsResult.sources);
+    var shown = box.querySelector('.docs-answer');
+    var scrollTop = shown ? shown.scrollTop : 0;
     box.innerHTML =
       '<div class="docs-answer">' +
       '<div class="docs-answer-text" id="docs-answer-text">' + docsMarkdownHtml(docsResult.answer) + '</div>' +
@@ -10520,6 +10540,17 @@
           '</ul></div>'
         : '') +
       '</div>';
+    if (scrollTop) box.querySelector('.docs-answer').scrollTop = scrollTop;
+  }
+
+  // Куски приходят чаще кадров, а разбирается каждый раз весь текст.
+  function docsPaintLive() {
+    if (docsLivePaint) return;
+    docsLivePaint = true;
+    requestAnimationFrame(function () {
+      docsLivePaint = false;
+      if (docsBusy && docsLive) renderDocsResult();
+    });
   }
 
   // Текст ошибки по ответу сервиса. 401 сюда приходит уже после попытки
@@ -10539,32 +10570,60 @@
     docsBusy = true;
     docsError = '';
     docsResult = null;
+    docsLive = '';
+    docsAbort = typeof AbortController === 'undefined' ? null : new AbortController();
     docsUpdateButton();
     renderDocsResult();
+    function current() { return attempt === docsAttempt; }
     function finish(result, error) {
-      if (attempt !== docsAttempt) return; // ушли с экрана или закрыли «Отчёты»
+      if (!current()) return; // ушли с экрана или закрыли «Отчёты»
       docsBusy = false;
+      docsLive = ''; // незаконченный ответ не остаётся
+      docsAbort = null;
       docsResult = result;
       docsError = error;
       docsUpdateButton();
       renderDocsResult();
     }
-    apiFetch('/api/docs/ask', {
+    function finishWith(status, data) {
+      if (status === 200 && data && typeof data.answer === 'string') {
+        finish({ answer: data.answer, sources: Array.isArray(data.sources) ? data.sources : [] }, '');
+      } else {
+        finish(null, docsErrorMessage(status === 200 ? 502 : status, data));
+      }
+    }
+    function offline() { finish(null, 'Нет связи. Попробуйте позже.'); }
+
+    var headers = { 'Content-Type': 'application/json' };
+    if (sseSupported()) headers.Accept = 'text/event-stream';
+    var options = {
       method: 'POST',
       credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
+      headers: headers,
       body: JSON.stringify({ question: question }),
-    }).then(function (res) {
-      return res.json().catch(function () { return null; }).then(function (data) {
-        if (res.status === 200 && data && typeof data.answer === 'string') {
-          finish({ answer: data.answer, sources: Array.isArray(data.sources) ? data.sources : [] }, '');
-        } else {
-          finish(null, docsErrorMessage(res.status === 200 ? 502 : res.status, data));
+    };
+    if (docsAbort) options.signal = docsAbort.signal;
+    apiFetch('/api/docs/ask', options).then(function (res) {
+      // Поток или ответ целиком (отказ, ошибка, старый сервис) — решает Content-Type.
+      var type = res.headers.get('Content-Type') || '';
+      if (!res.ok || !res.body || type.indexOf('text/event-stream') !== 0) {
+        return res.json().catch(function () { return null; }).then(function (data) { finishWith(res.status, data); });
+      }
+      return sseRead(res.body, function (ev) {
+        if (ev.type === 'delta' && typeof ev.data.text === 'string') {
+          docsLive += ev.data.text;
+          docsPaintLive();
+        } else if (ev.type === 'done') {
+          finishWith(200, ev.data);
+          return false;
+        } else if (ev.type === 'error') {
+          finishWith(503, ev.data);
+          return false;
         }
+      }, current).then(function (closed) {
+        if (closed) offline(); // закрыт без done — ответ не закончен
       });
-    }, function () {
-      finish(null, 'Нет связи. Попробуйте позже.');
-    });
+    }).catch(offline);
   }
 
   // --- «ИИ» → «Трата своими словами» ---------------------------------------
@@ -14883,7 +14942,7 @@
   }
 
   // Один кадр SSE: id/event/data. null — не событие хода (комментарий, мусор).
-  function chatParseFrame(frame) {
+  function sseParseFrame(frame) {
     var ev = { id: 0, type: '', data: null };
     var data = '';
     frame.split('\n').forEach(function (line) {
@@ -14900,6 +14959,39 @@
     return ev;
   }
 
+  function sseSupported() {
+    return typeof ReadableStream !== 'undefined' && typeof TextDecoder !== 'undefined';
+  }
+
+  // Чтение text/event-stream из res.body — общее для чата и «Справки».
+  // onEvent(ev) вызывается на каждый кадр, false — дальше не читать; alive()
+  // проверяется на каждом куске. Промис: true — поток закрыл сервер, false —
+  // остановились сами; обрыв связи — отказ промиса.
+  function sseRead(body, onEvent, alive) {
+    var reader = body.getReader();
+    var decoder = new TextDecoder();
+    var buf = '';
+    function stop() {
+      reader.cancel().catch(function () { /* соединения уже нет */ });
+      return false;
+    }
+    function pump() {
+      return reader.read().then(function (r) {
+        if (!alive()) return stop();
+        if (r.done) return true;
+        buf += decoder.decode(r.value, { stream: true }).replace(/\r/g, '');
+        var cut;
+        while ((cut = buf.indexOf('\n\n')) >= 0) {
+          var ev = sseParseFrame(buf.slice(0, cut));
+          buf = buf.slice(cut + 2);
+          if (ev && onEvent(ev) === false) return stop();
+        }
+        return pump();
+      });
+    }
+    return pump();
+  }
+
   // Поток событий задания (fetch + ReadableStream, не EventSource: нужны
   // заголовки Accept и Last-Event-ID). Итог всегда берёт chatPoll — он же
   // разбирает сбои, подпись и предел ожидания; поток только показывает черновик.
@@ -14907,7 +14999,7 @@
     if (seq !== chatSeq || !chat.pending) return;
     chatPollingJob = jobId;
     chatStartDots();
-    if (typeof ReadableStream === 'undefined' || typeof TextDecoder === 'undefined') {
+    if (!sseSupported()) {
       chatPoll(seq, jobId);
       return;
     }
@@ -14936,52 +15028,35 @@
           }
           var type = res.headers.get('Content-Type') || '';
           if (!res.ok || !res.body || type.indexOf('text/event-stream') !== 0) { fallback(); return; } // потока нет (404, 429)
-          return read(res.body.getReader());
+          return read(res.body);
         })
         .catch(fallback);
     }
 
-    function read(reader) {
-      var decoder = new TextDecoder();
-      var buf = '';
+    function read(body) {
       var progressed = false;
-      function pump() {
-        return reader.read().then(function (r) {
-          if (fellBack || seq !== chatSeq || !chat.pending) {
-            reader.cancel();
-            return;
-          }
-          if (r.done) { // гейтвей закрыл поток (30 с молчания) или обрыв
-            emptyCloses = progressed ? 0 : emptyCloses + 1;
-            if (emptyCloses >= CHAT_STREAM_MAX_RECONNECTS) fallback();
-            else open();
-            return;
-          }
-          buf += decoder.decode(r.value, { stream: true }).replace(/\r/g, '');
-          var cut;
-          while ((cut = buf.indexOf('\n\n')) >= 0) {
-            var ev = chatParseFrame(buf.slice(0, cut));
-            buf = buf.slice(cut + 2);
-            if (!ev) continue;
-            if (ev.id > lastId) lastId = ev.id;
-            progressed = true;
-            if (ev.type === 'delta' && ev.data && typeof ev.data.text === 'string') {
-              chatLive.text += ev.data.text;
-              chatPaintPending();
-            } else if (ev.type === 'tool') {
-              chatLive.text = ''; // текст перед инструментом — не ответ
-              chatLive.tool = true;
-              chatPaintPending();
-            } else if (ev.type === 'done' || ev.type === 'error') {
-              reader.cancel();
-              fallback(); // итог — из задания
-              return;
-            }
-          }
-          return pump();
-        });
-      }
-      return pump().catch(fallback);
+      function current() { return !fellBack && seq === chatSeq && !!chat.pending; }
+      return sseRead(body, function (ev) {
+        if (ev.id > lastId) lastId = ev.id;
+        progressed = true;
+        if (ev.type === 'delta' && ev.data && typeof ev.data.text === 'string') {
+          chatLive.text += ev.data.text;
+          chatPaintPending();
+        } else if (ev.type === 'tool') {
+          chatLive.text = ''; // текст перед инструментом — не ответ
+          chatLive.tool = true;
+          chatPaintPending();
+        } else if (ev.type === 'done' || ev.type === 'error') {
+          fallback(); // итог — из задания
+          return false;
+        }
+      }, current).then(function (closed) {
+        if (!closed || !current()) return;
+        // гейтвей закрыл поток (30 с молчания) или обрыв
+        emptyCloses = progressed ? 0 : emptyCloses + 1;
+        if (emptyCloses >= CHAT_STREAM_MAX_RECONNECTS) fallback();
+        else open();
+      }).catch(fallback);
     }
 
     open();

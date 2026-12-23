@@ -43,6 +43,7 @@ const VIEWPORTS = {
 };
 
 let server = null;
+let stub = null;
 let baseUrl = API;
 
 function uuid() {
@@ -84,7 +85,15 @@ function serveStatic(req, res) {
   fs.createReadStream(file).pipe(res);
 }
 
+// Подмена ответов на уровне HTTP: page.route отдаёт ответ только целиком, а
+// потоку (text/event-stream) нужны куски с паузами. fn(req, res) возвращает
+// true, если ответила сама. С E2E_SITE=deployed не работает.
+function setStub(fn) {
+  stub = fn;
+}
+
 function handler(req, res) {
+  if (stub && stub(req, res)) return undefined;
   if (PROXY_PREFIXES.some((p) => req.url.startsWith(p))) return proxy(req, res);
   return serveStatic(req, res);
 }
@@ -209,6 +218,7 @@ async function pillLabels(page, id) {
 }
 
 module.exports = {
+  setStub,
   pillSelect,
   pillLabels,
   VIEWPORTS,
