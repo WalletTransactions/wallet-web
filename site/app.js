@@ -11723,6 +11723,7 @@
   var stHighlight = null; // import_id, подсвеченный после 429 import_in_progress
   var stRename = null; // {id, name} — открытое переименование своего формата
   var stConfirmProfileDelete = null; // id своего формата под «Удалить?»
+  var stRules = stNewRules(); // блок «Правила продавцов»
   var stDetail = null; // экран проверки, см. stShowImport
 
   function stGetPref(key) {
@@ -11797,6 +11798,7 @@
     stHighlight = null;
     stRename = null;
     stConfirmProfileDelete = null;
+    stRules = stNewRules();
     stDetail = null;
   }
 
@@ -11839,11 +11841,14 @@
     aiLoadAccounts(false).then(function () {
       stRenderWalletOptions();
       if (stDetail) stRenderDetail();
-      else stRenderList();
+      else {
+        stRenderList();
+        stRenderRules(); // пилюлям нужны категории
+      }
     }, function () { /* без списка кошельков форма просто остаётся неактивной */ });
   }
 
-  // Каркас раздела: форма, список и «Мои форматы» — в своих контейнерах,
+  // Каркас раздела: форма, список, «Мои форматы» и «Правила продавцов» — в своих контейнерах,
   // чтобы опрос списка не перерисовывал поле, в котором пользователь пишет.
   function stRender() {
     var root = document.getElementById('st-root');
@@ -11868,10 +11873,12 @@
       '<div id="st-form"></div>' +
       '<div id="st-list"></div>' +
       '<div id="st-own"></div>' +
+      '<div id="st-rules"></div>' +
       '</section>';
     stRenderForm();
     stRenderList();
     stRenderOwn();
+    stRenderRules();
     stWireSection(root);
   }
 
@@ -12323,6 +12330,257 @@
       .then(stLoadProfiles);
   }
 
+  // --- Правила продавцов (change merchant-rules-screen) ---
+  //
+  // stRules: {open, q, items — null, пока не загружены; cursor — следующая
+  //   страница; loading, failed; total — «12» или «100+» без учёта поиска;
+  //   seq — номер запроса списка (поздний ответ на старый поиск не нужен);
+  //   saving, errors — по id; confirm — id под «Удалить правило?»; scroll —
+  //   прокрутить к блоку; form — {pattern, category, busy, note, error}}
+  // Каркас (поиск, форма) рисуется отдельно от списка — фокус не теряется.
+
+  function stNewRules() {
+    return {
+      open: false, q: '', items: null, cursor: null, loading: false, failed: false, total: '', seq: 0,
+      saving: {}, errors: {}, confirm: null, scroll: false, timer: null,
+      form: { pattern: '', category: '', busy: false, note: '', error: '' },
+    };
+  }
+
+  function stRuleUrl(id) {
+    return '/api/ai/merchant-rules' + (id ? '/' + encodeURIComponent(id) : '');
+  }
+
+  function stRuleErrorText(err) {
+    var code = err.body && err.body.error;
+    if (code === 'unknown_category') return ST_PATCH_ERROR.unknown_category;
+    if (code === 'bad_pattern') return 'Введите название продавца — буквами, до 200 знаков';
+    if (err.status === 404) return 'Этого правила уже нет — обновите страницу';
+    if (!err.status) return 'Нет связи — попробуйте ещё раз';
+    return 'Не удалось сохранить — попробуйте ещё раз';
+  }
+
+  function stLoadRules(more) {
+    var s = stRules;
+    var seq = ++s.seq;
+    s.loading = true;
+    s.failed = false;
+    if (!more) s.cursor = null;
+    stRenderRulesList();
+    var q = s.q.trim();
+    var params = [];
+    if (q) params.push('q=' + encodeURIComponent(q));
+    if (more && s.cursor) params.push('cursor=' + encodeURIComponent(s.cursor));
+    stApi('GET', stRuleUrl() + (params.length ? '?' + params.join('&') : '')).then(function (data) {
+      if (!data || s !== stRules || seq !== s.seq) return;
+      s.loading = false;
+      s.items = (more && s.items ? s.items : []).concat(data.rules || []);
+      s.cursor = data.next_cursor || null;
+      if (!q) s.total = s.items.length + (s.cursor ? '+' : '');
+      stRenderRulesList();
+    }, function () {
+      if (s !== stRules || seq !== s.seq) return;
+      s.loading = false;
+      s.failed = true;
+      stRenderRulesList();
+    });
+  }
+
+  function stRuleCategoryItems(empty) {
+    return [{ value: '', label: empty, placeholder: true }].concat((aiAccounts ? aiAccounts.categories : []).map(function (c) {
+      return { value: c.uuid, label: c.name, icon: c.icon_sha256 || '' };
+    }));
+  }
+
+  function stRenderRules() {
+    var el = document.getElementById('st-rules');
+    if (!el) return;
+    var s = stRules;
+    var f = s.form;
+    el.innerHTML =
+      '<details class="st-own st-rules"' + (s.open ? ' open' : '') + '>' +
+      '<summary id="st-rules-title"></summary>' +
+      '<p class="sub st-own-hint">Категория, которую вы выбрали в разборе выписки, запоминается за продавцом и ставится сама ' +
+      'в следующих выписках. Готовые импорты правка правил не меняет.</p>' +
+      '<div class="st-rule-add">' +
+      '<input type="text" class="st-own-input" id="st-rule-pattern" maxlength="200" placeholder="Продавец, например VOLI" ' +
+      'aria-label="Продавец нового правила" autocomplete="off" value="' + escapeHtml(f.pattern) + '">' +
+      pillPickerHtml('st-rule-category', stRuleCategoryItems('Выберите категорию'), f.category, { ariaLabel: 'Категория нового правила' }) +
+      '<button type="button" class="btn-chip" id="st-rule-add">Добавить</button>' +
+      '<span class="st-rule-note" id="st-rule-note" role="status"></span></div>' +
+      '<input type="search" class="st-search" id="st-rules-q" placeholder="Поиск по продавцу" aria-label="Поиск по продавцу" ' +
+      'autocomplete="off" value="' + escapeHtml(s.q) + '">' +
+      '<div id="st-rules-list"></div>' +
+      '</details>';
+    el.querySelector('details').addEventListener('toggle', function () {
+      s.open = this.open;
+      if (s.open && !s.items && !s.loading) stLoadRules(false);
+    });
+    stRenderRulesForm();
+    stRenderRulesList();
+    if (s.open && !s.items && !s.loading && !s.failed) stLoadRules(false);
+    if (s.scroll) {
+      s.scroll = false;
+      el.scrollIntoView({ block: 'start' });
+    }
+  }
+
+  function stRenderRulesForm() {
+    var btn = document.getElementById('st-rule-add');
+    if (!btn) return;
+    var f = stRules.form;
+    btn.disabled = f.busy || !f.pattern.trim() || !f.category;
+    var note = document.getElementById('st-rule-note');
+    note.textContent = f.error || f.note;
+    note.classList.toggle('err', !!f.error);
+  }
+
+  function stRuleRowHtml(r) {
+    var s = stRules;
+    var gone = !aiFindCategory(r.category_uuid);
+    var actions = s.confirm === r.id
+      ? '<span class="st-confirm-text">Удалить правило? Новые выписки с этим продавцом снова пойдут через ИИ</span>' +
+        '<button type="button" class="btn-chip access-danger" data-rule-del-yes="' + escapeHtml(r.id) + '">Да, удалить</button>' +
+        '<button type="button" class="btn-chip" data-rule-del-no>Нет</button>'
+      : '<button type="button" class="btn-chip" data-rule-del="' + escapeHtml(r.id) + '"' + (s.saving[r.id] ? ' disabled' : '') +
+        ' aria-label="Удалить правило ' + escapeHtml(r.pattern) + '">Удалить</button>';
+    return '<div class="st-rule-row" data-rule="' + escapeHtml(r.id) + '">' +
+      '<span class="st-own-name">' + escapeHtml(r.pattern) + '</span>' +
+      '<span class="st-rule-cat">' +
+      pillPickerHtml('st-rule-' + r.id, stRuleCategoryItems('Выберите категорию'), gone ? '' : r.category_uuid, {
+        compact: true, disabled: !!s.saving[r.id], ariaLabel: 'Категория продавца ' + r.pattern, attrs: ' data-rule-cat',
+      }) +
+      (gone ? '<span class="st-own-meta">категория удалена</span>' : '') + '</span>' +
+      '<span class="st-own-actions">' + actions + '</span>' +
+      (s.errors[r.id] ? '<span class="st-row-error">' + escapeHtml(s.errors[r.id]) + '</span>' : '') +
+      '</div>';
+  }
+
+  function stRenderRulesList() {
+    var el = document.getElementById('st-rules-list');
+    if (!el) return;
+    var s = stRules;
+    document.getElementById('st-rules-title').textContent = 'Правила продавцов' + (s.total !== '' ? ' · ' + s.total : '');
+    if (s.failed) {
+      el.innerHTML = '<p class="err">Сервис правил недоступен</p><button type="button" class="btn-chip" data-rules-retry>Повторить</button>';
+      return;
+    }
+    // Без справочника любая категория выглядела бы удалённой.
+    if (!s.items || !aiAccounts) {
+      el.innerHTML = '<p class="sub">Загрузка…</p>';
+      return;
+    }
+    if (!s.items.length) {
+      el.innerHTML = '<p class="sub">' + (s.loading ? 'Загрузка…' : s.q.trim() ? 'Ничего не найдено'
+        : 'Правил пока нет — они появятся, когда вы выберете категорию в разборе выписки') + '</p>';
+      return;
+    }
+    el.innerHTML = s.items.map(stRuleRowHtml).join('') +
+      (s.cursor ? '<button type="button" class="btn-chip st-rules-more" data-rules-more' + (s.loading ? ' disabled' : '') + '>' +
+        'Показать ещё</button>' : '');
+  }
+
+  function stRulesCount(delta) {
+    var s = stRules;
+    if (typeof s.total === 'number' || /^\d+$/.test(s.total)) s.total = String(Number(s.total) + delta);
+  }
+
+  function stChangeRule(id, category) {
+    var s = stRules;
+    if (!category || s.saving[id]) return stRenderRulesList();
+    s.saving[id] = true;
+    delete s.errors[id];
+    stRenderRulesList();
+    stApi('PATCH', stRuleUrl(id), { category_uuid: category }).then(function (data) {
+      if (!data) return;
+      (s.items || []).forEach(function (r) { if (r.id === id) r.category_uuid = data.category_uuid; });
+    }, function (err) {
+      s.errors[id] = stRuleErrorText(err); // значение в items прежнее — пилюля вернётся сама
+    }).then(function () {
+      delete s.saving[id];
+      if (s === stRules) stRenderRulesList();
+    });
+  }
+
+  function stDeleteRule(id) {
+    var s = stRules;
+    s.confirm = null;
+    s.saving[id] = true;
+    delete s.errors[id];
+    stRenderRulesList();
+    stApi('DELETE', stRuleUrl(id)).then(function (data) { return !!data; }, function (err) {
+      if (err.status === 404) return true; // удалили в другой вкладке
+      s.errors[id] = stRuleErrorText(err);
+      return false;
+    }).then(function (gone) {
+      delete s.saving[id];
+      if (gone && s.items) {
+        s.items = s.items.filter(function (r) { return r.id !== id; });
+        stRulesCount(-1);
+      }
+      if (s === stRules) stRenderRulesList();
+    });
+  }
+
+  function stAddRule() {
+    var s = stRules;
+    var f = s.form;
+    if (f.busy || !f.pattern.trim() || !f.category) return;
+    f.busy = true;
+    f.note = '';
+    f.error = '';
+    stRenderRulesForm();
+    var known = (s.items || []).map(function (r) { return r.id; });
+    // 201 или 200 — stApi статус не отдаёт, поэтому запрос напрямую.
+    apiFetch(stRuleUrl(), {
+      method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pattern: f.pattern.trim(), category_uuid: f.category }),
+    }).then(function (res) {
+      if (res.status === 401) {
+        renderLogin();
+        return;
+      }
+      return res.json().catch(function () { return {}; }).then(function (data) {
+        if (!res.ok) {
+          var err = new Error('HTTP ' + res.status);
+          err.status = res.status;
+          err.body = data;
+          throw err;
+        }
+        var created = res.status === 201;
+        s.items = [data].concat((s.items || []).filter(function (r) { return r.id !== data.id; }));
+        if (created && known.indexOf(data.id) < 0) stRulesCount(1);
+        s.form = f = { pattern: '', category: '', busy: false, note: (created ? 'Добавлено: ' : 'Обновлено: ') + data.pattern, error: '' };
+        if (s !== stRules) return;
+        var input = document.getElementById('st-rule-pattern');
+        if (input) input.value = '';
+        pillPickerSetValue('st-rule-category', '');
+        stRenderRulesList();
+      });
+    }).catch(function (err) {
+      f.error = stRuleErrorText(err);
+    }).then(function () {
+      f.busy = false;
+      if (s === stRules) stRenderRulesForm();
+    });
+  }
+
+  function stSearchRules(q) {
+    var s = stRules;
+    s.q = q;
+    clearTimeout(s.timer);
+    s.timer = setTimeout(function () { if (s === stRules) stLoadRules(false); }, 300);
+  }
+
+  // Из строки проверки: «правило» → блок с этим продавцом.
+  function stOpenRule(pattern) {
+    stRules = stNewRules();
+    stRules.open = true;
+    stRules.scroll = true;
+    stRules.q = pattern;
+    stBackToList();
+  }
+
   // Делегирование на весь раздел: контейнеры перерисовываются, а обработчики
   // остаются на корне (#st-root живёт, пока открыты «Отчёты»).
   function stWireSection(root) {
@@ -12333,11 +12591,25 @@
       if (ev.target.id === 'st-text') {
         stForm.text = ev.target.value;
         stUpdateFormState();
+      } else if (ev.target.id === 'st-rules-q') stSearchRules(ev.target.value);
+      else if (ev.target.id === 'st-rule-pattern') {
+        stRules.form.pattern = ev.target.value;
+        stRules.form.note = '';
+        stRules.form.error = '';
+        stRenderRulesForm();
       }
+    });
+    root.addEventListener('keydown', function (ev) {
+      if (!stDetail && ev.key === 'Enter' && ev.target.id === 'st-rule-pattern') stAddRule();
     });
     root.addEventListener('change', function (ev) {
       if (stDetail || !stForm) return;
       var t = ev.target;
+      if (t.hasAttribute('data-rule-cat')) return stChangeRule(t.closest('[data-rule]').getAttribute('data-rule'), t.value);
+      if (t.id === 'st-rule-category') {
+        stRules.form.category = t.value;
+        return stRenderRulesForm();
+      }
       if (t.id === 'st-wallet') stForm.walletUuid = t.value;
       else if (t.id === 'st-profile') {
         stForm.profile = t.value;
@@ -12395,6 +12667,18 @@
         return stRenderOwn();
       }
       if (t.hasAttribute('data-own-del-yes')) return stDeleteProfile(t.getAttribute('data-own-del-yes'));
+      if (t.id === 'st-rule-add') return stAddRule();
+      if (t.hasAttribute('data-rules-retry')) return stLoadRules(false);
+      if (t.hasAttribute('data-rules-more')) return stLoadRules(true);
+      if (t.hasAttribute('data-rule-del')) {
+        stRules.confirm = t.getAttribute('data-rule-del');
+        return stRenderRulesList();
+      }
+      if (t.hasAttribute('data-rule-del-no')) {
+        stRules.confirm = null;
+        return stRenderRulesList();
+      }
+      if (t.hasAttribute('data-rule-del-yes')) return stDeleteRule(t.getAttribute('data-rule-del-yes'));
     });
   }
 
@@ -12432,6 +12716,7 @@
       write: null,
       doneLine: '',
     } : null;
+    stRules.items = null; // в проверке правила могли появиться
     stRender();
     if (!stDetail) stLoadImports();
   }
@@ -12613,7 +12898,11 @@
       cat = pillSelectHtml(stFieldId(r.row_id, 'category'), stCategoryOptionsHtml(r), {
         compact: true, invalid: !!(err && err.field === 'category'), disabled: !editable, attrs: ' data-f="category"',
       }) +
-        (r.category_uuid && ST_SOURCE_TEXT[r.source] ? '<span class="st-cat-source">' + ST_SOURCE_TEXT[r.source] + '</span>' : '');
+        (!r.category_uuid || !ST_SOURCE_TEXT[r.source] ? ''
+          : r.source === 'rule' && r.pattern
+            ? '<button type="button" class="st-cat-source st-rule-link" data-open-rule="' + escapeHtml(r.pattern) +
+              '" title="Открыть правило продавца">' + ST_SOURCE_TEXT.rule + '</button>'
+            : '<span class="st-cat-source">' + ST_SOURCE_TEXT[r.source] + '</span>');
     }
     function invalid(field) { return err && err.field === field ? ' class="invalid"' : ''; }
     return '<div class="st-row' + (r.decision === 'skip' ? ' skipped' : '') + (r.committed ? ' committed' : '') +
@@ -13077,6 +13366,7 @@
         return;
       }
       if (t.hasAttribute('data-reconcile')) return stLoadDetail(true);
+      if (t.hasAttribute('data-open-rule')) return stOpenRule(t.getAttribute('data-open-rule'));
       if (t.hasAttribute('data-src') && rowId) {
         d.srcOpen[rowId] = !d.srcOpen[rowId];
         return stRenderRows();
