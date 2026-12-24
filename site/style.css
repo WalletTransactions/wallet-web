@@ -1775,6 +1775,10 @@ pre.st-src { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-siz
 .st-sym { flex: none; font-size: 12.5px; font-weight: 700; color: var(--ink3); }
 .st-c-cat { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .st-cat-source { font-size: 11.5px; color: var(--ink4); }
+.st-flows { display: flex; gap: 4px; margin-bottom: 2px; }
+.st-flows .st-flow { flex: 1; padding: 4px 6px; font-size: 12px; }
+.st-flow.active, .st-flow.active:hover { background: var(--acc); border-color: var(--acc); color: #fff; }
+.st-flow:disabled { cursor: default; opacity: .6; }
 .st-dir { font-size: 12.5px; color: var(--ink4); padding-top: 7px; }
 .st-c-act { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
 .st-c-act .btn-chip { padding: 4px 10px; font-size: 12px; }

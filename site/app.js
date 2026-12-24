@@ -11687,9 +11687,11 @@
     ['needs_category', 'Нужна категория'],
     ['possible_duplicate', 'Похоже на дубль'],
     ['check', 'Проверьте'],
+    ['transfer', 'Переводы'],
     ['exists', 'Уже есть'],
     ['imported', 'Уже импортировано'],
-    ['income_transfer', 'Доходы и переводы'],
+    ['income', 'Доходы'],
+    ['ignored', 'Пропускаются всегда'],
     ['unparsed', 'Не разобрано'],
   ];
   var ST_FAILURE_TEXT = {
@@ -11711,6 +11713,12 @@
     row_committed: 'Строка уже записана',
     not_ready: 'Импорт ещё не готов',
     bad_line: 'Этой строки в выписке нет',
+    unknown_wallet: 'Такого кошелька больше нет — обновите страницу',
+    same_wallet: 'Это кошелёк самой выписки — выберите другой',
+  };
+  var ST_TRANSFER_TEXT = {
+    no_flow: 'укажите направление',
+    currency_differs: 'кошелёк в другой валюте — такой перевод не записывается',
   };
 
   var stImports = null; // [] из GET /api/ai/imports; null — ещё не загружен
@@ -11724,6 +11732,7 @@
   var stRename = null; // {id, name} — открытое переименование своего формата
   var stConfirmProfileDelete = null; // id своего формата под «Удалить?»
   var stRules = stNewRules(); // блок «Правила продавцов»
+  var stFlowRules = stNewFlowRules(); // блок «Правила переводов и пропуска»
   var stDetail = null; // экран проверки, см. stShowImport
 
   function stGetPref(key) {
@@ -11799,6 +11808,7 @@
     stRename = null;
     stConfirmProfileDelete = null;
     stRules = stNewRules();
+    stFlowRules = stNewFlowRules();
     stDetail = null;
   }
 
@@ -11844,6 +11854,7 @@
       else {
         stRenderList();
         stRenderRules(); // пилюлям нужны категории
+        stRenderFlowRules();
       }
     }, function () { /* без списка кошельков форма просто остаётся неактивной */ });
   }
@@ -11874,11 +11885,13 @@
       '<div id="st-list"></div>' +
       '<div id="st-own"></div>' +
       '<div id="st-rules"></div>' +
+      '<div id="st-flow-rules"></div>' +
       '</section>';
     stRenderForm();
     stRenderList();
     stRenderOwn();
     stRenderRules();
+    stRenderFlowRules();
     stWireSection(root);
   }
 
@@ -12575,10 +12588,105 @@
   // Из строки проверки: «правило» → блок с этим продавцом.
   function stOpenRule(pattern) {
     stRules = stNewRules();
+    stFlowRules = stNewFlowRules();
     stRules.open = true;
     stRules.scroll = true;
     stRules.q = pattern;
     stBackToList();
+  }
+
+  // --- «Правила переводов и пропуска» (GET /api/ai/statement-rules) ---
+  // Отдельно от продавцов: у тех постраничный список, смена категории и создание.
+
+  function stNewFlowRules() {
+    return { open: false, items: null, loading: false, failed: false, confirm: null, busy: {}, errors: {} };
+  }
+
+  function stLoadFlowRules() {
+    var s = stFlowRules;
+    if (s.loading) return;
+    s.loading = true;
+    s.failed = false;
+    stRenderFlowList();
+    stApi('GET', '/api/ai/statement-rules').then(function (data) {
+      s.loading = false;
+      if (data) s.items = (data.rules || []).filter(function (r) { return r.action !== 'category'; });
+      if (s === stFlowRules) stRenderFlowList();
+    }, function () {
+      s.loading = false;
+      s.failed = true;
+      if (s === stFlowRules) stRenderFlowList();
+    });
+  }
+
+  function stRenderFlowRules() {
+    var el = document.getElementById('st-flow-rules');
+    if (!el) return;
+    var s = stFlowRules;
+    el.innerHTML = '<details class="st-own"' + (s.open ? ' open' : '') + '>' +
+      '<summary id="st-flow-title"></summary>' +
+      '<p class="sub st-own-hint">Кошелёк перевода и «Всегда пропускать» запоминаются и действуют в следующих выписках.</p>' +
+      '<div id="st-flow-list"></div></details>';
+    el.querySelector('details').addEventListener('toggle', function () {
+      s.open = this.open;
+      if (s.open && !s.items) stLoadFlowRules();
+    });
+    stRenderFlowList();
+    if (s.open && !s.items && !s.failed) stLoadFlowRules();
+  }
+
+  function stFlowKeyText(r) {
+    if (r.key_kind === 'ref') return 'номер …' + r.key;
+    return r.key_kind === 'type' ? 'тип «' + r.key + '»' : r.key;
+  }
+
+  function stFlowRowHtml(r) {
+    var s = stFlowRules;
+    var wallet = r.action === 'transfer' ? aiFindWallet(r.wallet_uuid) : null;
+    var id = escapeHtml(r.id);
+    return '<div class="st-own-row" data-flow-rule="' + id + '">' +
+      '<span class="st-own-name">' + escapeHtml(stFlowKeyText(r)) + '</span>' +
+      '<span class="st-own-meta">' + (r.action === 'ignore' ? 'всегда пропускать'
+        : 'перевод ↔ ' + (wallet ? escapeHtml(wallet.name) : 'кошелька больше нет')) + '</span>' +
+      '<span class="st-own-actions">' + (s.confirm === r.id
+        ? '<span class="st-confirm-text">Удалить правило? Готовые импорты не изменятся</span>' +
+          '<button type="button" class="btn-chip access-danger" data-flow-del-yes="' + id + '">Да, удалить</button>' +
+          '<button type="button" class="btn-chip" data-flow-del-no>Нет</button>'
+        : '<button type="button" class="btn-chip" data-flow-del="' + id + '"' + (s.busy[r.id] ? ' disabled' : '') +
+          ' aria-label="Удалить правило ' + escapeHtml(stFlowKeyText(r)) + '">Удалить</button>') + '</span>' +
+      (s.errors[r.id] ? '<span class="st-row-error">' + escapeHtml(s.errors[r.id]) + '</span>' : '') + '</div>';
+  }
+
+  function stRenderFlowList() {
+    var el = document.getElementById('st-flow-list');
+    if (!el) return;
+    var s = stFlowRules;
+    document.getElementById('st-flow-title').textContent = 'Правила переводов и пропуска' + (s.items ? ' · ' + s.items.length : '');
+    if (s.failed) {
+      el.innerHTML = '<p class="err">Сервис правил недоступен</p><button type="button" class="btn-chip" data-flow-retry>Повторить</button>';
+    } else if (!s.items || !aiAccounts) {
+      el.innerHTML = '<p class="sub">Загрузка…</p>';
+    } else {
+      el.innerHTML = s.items.map(stFlowRowHtml).join('') ||
+        '<p class="sub">Правил пока нет — они появятся, когда вы выберете кошелёк перевода или нажмёте «Всегда пропускать»</p>';
+    }
+  }
+
+  function stDeleteFlowRule(id) {
+    var s = stFlowRules;
+    s.confirm = null;
+    s.busy[id] = true;
+    delete s.errors[id];
+    stRenderFlowList();
+    stApi('DELETE', '/api/ai/statement-rules/' + encodeURIComponent(id)).then(function (data) { return !!data; }, function (err) {
+      if (err.status === 404) return true; // удалили в другой вкладке
+      s.errors[id] = stRuleErrorText(err);
+      return false;
+    }).then(function (gone) {
+      delete s.busy[id];
+      if (gone && s.items) s.items = s.items.filter(function (r) { return r.id !== id; });
+      if (s === stFlowRules) stRenderFlowList();
+    });
   }
 
   // Делегирование на весь раздел: контейнеры перерисовываются, а обработчики
@@ -12679,6 +12787,16 @@
         return stRenderRulesList();
       }
       if (t.hasAttribute('data-rule-del-yes')) return stDeleteRule(t.getAttribute('data-rule-del-yes'));
+      if (t.hasAttribute('data-flow-retry')) return stLoadFlowRules();
+      if (t.hasAttribute('data-flow-del')) {
+        stFlowRules.confirm = t.getAttribute('data-flow-del');
+        return stRenderFlowList();
+      }
+      if (t.hasAttribute('data-flow-del-no')) {
+        stFlowRules.confirm = null;
+        return stRenderFlowList();
+      }
+      if (t.hasAttribute('data-flow-del-yes')) return stDeleteFlowRule(t.getAttribute('data-flow-del-yes'));
     });
   }
 
@@ -12702,7 +12820,7 @@
       loading: false,
       timer: null,
       q: '',
-      groups: { ready: true, needs_category: true, possible_duplicate: true, check: true },
+      groups: { ready: true, needs_category: true, possible_duplicate: true, check: true, transfer: true },
       sort: { key: 'date', dir: 1 },
       selected: {},
       limit: ST_PAGE,
@@ -12717,6 +12835,7 @@
       doneLine: '',
     } : null;
     stRules.items = null; // в проверке правила могли появиться
+    stFlowRules.items = null;
     stRender();
     if (!stDetail) stLoadImports();
   }
@@ -12823,9 +12942,42 @@
     return (d.data.unparsed || []).filter(function (u) { return !q || u.text.toLowerCase().indexOf(q) >= 0; });
   }
 
-  // Строку можно править и выбирать: импорт ready, строка не записана и это расход.
+  // По строке ещё можно что-то решить: импорт ready, строка не записана.
+  function stRowOpen(d, r) {
+    return d.data.status === 'ready' && !r.committed;
+  }
+
+  // Строку можно править и выбирать: это расход или перевод, который не пропускается всегда.
   function stRowEditable(d, r) {
-    return d.data.status === 'ready' && !r.committed && r.dir === 'expense';
+    return stRowOpen(d, r) && r.dir !== 'income' && r.group !== 'ignored';
+  }
+
+  // Направление и второй кошелёк вместо категории.
+  function stTransferHtml(d, r, editable, err) {
+    function flow(value, label) {
+      var on = r.flow === value;
+      return '<button type="button" class="btn-chip st-flow' + (on ? ' active' : '') + '" data-flow="' + value + '" aria-pressed="' + on +
+        '"' + (editable ? '' : ' disabled') + '>' + label + '</button>';
+    }
+    var own = d.data.wallet_uuid;
+    var wallets = (aiAccounts ? aiAccounts.wallets : []).filter(function (w) { return w.uuid !== own; });
+    var known = false;
+    var options = wallets.map(function (w) {
+      if (w.uuid === r.counter_wallet_uuid) known = true;
+      return '<option value="' + escapeHtml(w.uuid) + '"' + (w.uuid === r.counter_wallet_uuid ? ' selected' : '') +
+        (w.icon_sha256 ? ' data-icon="' + escapeHtml(w.icon_sha256) + '"' : '') +
+        (w.iso_code ? ' data-sub="' + escapeHtml(w.iso_code) + '"' : '') + '>' + escapeHtml(w.name) + '</option>';
+    }).join('');
+    if (r.counter_wallet_uuid && !known) {
+      options += '<option value="' + escapeHtml(r.counter_wallet_uuid) + '" selected>Кошелёк в архиве</option>';
+    }
+    return '<span class="st-flows" role="group" aria-label="Направление перевода">' + flow('out', 'Списание') + flow('in', 'Поступление') + '</span>' +
+      pillSelectHtml(stFieldId(r.row_id, 'counter'),
+        '<option value=""' + (r.counter_wallet_uuid ? '' : ' selected') + '>' + (r.flow === 'in' ? 'Откуда' : 'Куда') + ': выберите кошелёк</option>' + options, {
+          compact: true, invalid: !!(err && err.field === 'counter'), disabled: !editable, attrs: ' data-f="counter"',
+          ariaLabel: 'Второй кошелёк перевода',
+        }) +
+      (r.counter_source === 'rule' ? '<span class="st-cat-source">' + ST_SOURCE_TEXT.rule + '</span>' : '');
   }
 
   function stCategoryOptionsHtml(r) {
@@ -12856,6 +13008,8 @@
   function stProblemText(d, r) {
     if (r.check) return ST_CHECK_TEXT[r.check] || r.check;
     if (r.decision === 'skip') return 'пропущена — не будет записана';
+    if (r.group === 'ignored') return r.source === 'rule' ? 'по правилу — не будет записана' : 'не будет записана';
+    if (r.group === 'transfer' && ST_TRANSFER_TEXT[r.transfer_reason]) return ST_TRANSFER_TEXT[r.transfer_reason];
     if (r.match === 'imported' && r.group === 'imported') return 'уже импортировано из выписки раньше';
     if ((r.group === 'possible_duplicate' || r.group === 'exists') && r.match_candidates && r.match_candidates.length) {
       return 'похоже на: ' + r.match_candidates.map(function (c) {
@@ -12870,15 +13024,17 @@
 
   function stRowActionsHtml(d, r) {
     if (r.committed) return '<span class="st-mark-done">записано</span>';
-    if (!stRowEditable(d, r)) return '';
+    if (!stRowOpen(d, r)) return '';
     function btn(decision, label) {
       return '<button type="button" class="btn-chip" data-dec="' + decision + '">' + label + '</button>';
     }
+    if (r.group === 'ignored') return btn('include', 'Вернуть');
     if (r.decision === 'skip') return btn('null', 'Вернуть');
+    if (r.dir === 'income') return btn('ignore', 'Всегда пропускать');
     var html = '';
     if (r.group === 'possible_duplicate') html += btn('duplicate', 'Это дубль') + btn('include', 'Это новая');
     if (r.group === 'exists' || r.group === 'imported') html += btn('include', 'Всё равно записать');
-    return html + btn('skip', 'Пропустить');
+    return html + btn('skip', 'Пропустить') + btn('ignore', 'Всегда пропускать');
   }
 
   function stFieldId(rowId, field) {
@@ -12892,8 +13048,10 @@
     var src = (r.lines || []).map(function (l) { return l.n + '| ' + l.text; }).join('\n');
     var problem = stProblemText(d, r);
     var cat;
-    if (r.dir !== 'expense') {
-      cat = '<span class="st-dir">' + (r.dir === 'income' ? 'доход' : 'перевод') + ' — не записывается</span>';
+    if (r.dir === 'income') {
+      cat = '<span class="st-dir">доход — не записывается</span>';
+    } else if (r.dir === 'transfer') {
+      cat = stTransferHtml(d, r, editable, err);
     } else {
       cat = pillSelectHtml(stFieldId(r.row_id, 'category'), stCategoryOptionsHtml(r), {
         compact: true, invalid: !!(err && err.field === 'category'), disabled: !editable, attrs: ' data-f="category"',
@@ -13079,6 +13237,22 @@
     return Object.keys(d.selected).filter(function (id) { return d.selected[id]; });
   }
 
+  // Выбранные расходы: категория переводам не нужна.
+  function stSelectedExpenses(d) {
+    return (d.data.rows || []).filter(function (r) { return d.selected[r.row_id] && r.dir === 'expense'; })
+      .map(function (r) { return r.row_id; });
+  }
+
+  // «на сумму 100 ₽» или «расходы 100 ₽, переводы 755 ₽» — их складывать нельзя.
+  function stTotalText(d, ops) {
+    var dir = {};
+    (d.data.rows || []).forEach(function (r) { dir[r.row_id] = r.dir; });
+    var transfers = ops.filter(function (o) { return dir[o.row_id] === 'transfer'; });
+    if (!transfers.length) return ' на сумму ' + stOperationsTotal(d, ops);
+    var expenses = ops.filter(function (o) { return dir[o.row_id] !== 'transfer'; });
+    return ': ' + (expenses.length ? 'расходы ' + stOperationsTotal(d, expenses) + ', ' : '') + 'переводы ' + stOperationsTotal(d, transfers);
+  }
+
   function stOperationsTotal(d, ops) {
     var cents = 0;
     ops.forEach(function (o) { cents += Math.round(parseFloat(o.amount) * 100); });
@@ -13095,9 +13269,9 @@
     if (selected.length) {
       html += '<div class="st-bulk">' +
         '<span class="st-bulk-count">Выбрано ' + selected.length + ':</span>' +
-        pillSelectHtml('st-bulk-category',
+        (stSelectedExpenses(d).length ? pillSelectHtml('st-bulk-category',
           stCategoryOptionsHtml({ category_uuid: null, suggestion: null }).replace('Выберите категорию', 'Категория…'),
-          { compact: true, ariaLabel: 'Категория для выбранных' }) +
+          { compact: true, ariaLabel: 'Категория для выбранных' }) : '') +
         '<button type="button" class="btn-chip" data-bulk-skip>Пропустить</button>' +
         '<button type="button" class="btn-chip" data-bulk-clear>Снять выбор</button>' +
         '</div>';
@@ -13106,9 +13280,14 @@
     var wallet = stWallet(d);
     if (d.confirmWrite) {
       var unparsed = (d.data.groups || {}).unparsed || 0;
+      var lost = (d.data.rows || []).filter(function (r) {
+        return r.group === 'transfer' && !r.committed && r.decision !== 'skip' && r.transfer_reason !== 'currency_differs';
+      }).length;
       html += '<div class="st-confirm">' +
         '<p>Записать ' + ops.length + ' ' + pluralRu(ops.length, ['операцию', 'операции', 'операций']) +
-        ' в «' + escapeHtml(wallet ? wallet.name : '') + '» на сумму ' + stOperationsTotal(d, ops) + '?</p>' +
+        ' в «' + escapeHtml(wallet ? wallet.name : '') + '»' + stTotalText(d, ops) + '?</p>' +
+        (lost ? '<p class="st-confirm-warn">Ещё ' + lost + ' ' + pluralRu(lost, ['перевод', 'перевода', 'переводов']) +
+          ' без кошелька или направления — не ' + pluralRu(lost, ['запишется', 'запишутся', 'запишутся']) + '</p>' : '') +
         (unparsed ? '<p class="st-confirm-warn">Ещё ' + unparsed + ' ' + pluralRu(unparsed, ['строка', 'строки', 'строк']) +
           ' выписки не разобрано — <button type="button" class="link-btn" data-show-unparsed>посмотреть</button></p>' : '') +
         '<div class="st-add-actions"><button type="button" class="btn" data-write-yes>Записать</button>' +
@@ -13192,6 +13371,8 @@
       patch.date = value;
     } else if (field === 'category') {
       patch.category_uuid = value || null;
+    } else if (field === 'counter') {
+      patch.counter_wallet_uuid = value || null;
     } else if (field === 'comment') {
       patch.comment = value.trim() ? value.trim().slice(0, 255) : null;
     }
@@ -13375,6 +13556,10 @@
         var dec = t.getAttribute('data-dec');
         return stPatchRows([{ row_id: rowId, decision: dec === 'null' ? null : dec }], 'decision');
       }
+      if (t.hasAttribute('data-flow') && rowId) {
+        if (t.getAttribute('aria-pressed') === 'true') return;
+        return stPatchRows([{ row_id: rowId, flow: t.getAttribute('data-flow') }], 'flow');
+      }
       if (t.hasAttribute('data-more')) {
         d.limit += ST_PAGE;
         return stRenderRows(true);
@@ -13453,7 +13638,7 @@
       }
       if (t.id === 'st-bulk-category') {
         if (!t.value) return;
-        stPatchRows(stSelectedIds(d).map(function (id) { return { row_id: id, category_uuid: t.value }; }), 'category');
+        stPatchRows(stSelectedExpenses(d).map(function (id) { return { row_id: id, category_uuid: t.value }; }), 'category');
         return;
       }
       var rowEl = t.closest('[data-row]');

@@ -228,6 +228,7 @@ module.exports = {
   launch,
   newUserContext,
   push,
+  accountRow,
   seedLedger,
   RegistrationClosed,
 };
