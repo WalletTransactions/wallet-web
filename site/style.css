@@ -1678,6 +1678,34 @@ tr.device-current { background: var(--sand2); }
   color: var(--ink); font-family: inherit; font-size: 14px; outline: none;
 }
 .st-own-hint { margin: 10px 0 0; font-size: 12.5px; }
+/* «Правила продавцов»: продавец — категория — действия; на телефоне — карточка в одну колонку. */
+.st-rules .st-own-hint { margin: 4px 0 12px; }
+.st-rule-add { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+.st-rule-add .st-own-input { flex: 0 1 260px; min-width: 0; box-sizing: border-box; }
+.st-rule-add .pill-picker { flex: 0 1 230px; }
+.st-rule-add .pill-picker-btn { width: 100%; }
+.st-rule-note { font-size: 13px; color: var(--inc); overflow-wrap: anywhere; }
+.st-rule-note.err { color: var(--exp); }
+.st-rule-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) 230px minmax(110px, auto); gap: 6px 12px; align-items: center;
+  padding: 8px 0; border-bottom: 1px solid var(--l07);
+}
+.st-rule-row .st-own-name { overflow-wrap: anywhere; }
+.st-rule-row .st-own-actions { justify-content: flex-end; }
+.st-rule-row .st-confirm-text { max-width: 260px; }
+.st-rule-row .st-row-error { grid-column: 1 / -1; }
+.st-rule-cat { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.st-rule-cat .pill-picker, .st-rule-cat .pill-picker-btn { width: 100%; }
+.st-rules-more { margin-top: 12px; }
+.st-rule-link { border: none; background: transparent; padding: 0; align-self: flex-start; cursor: pointer; font-family: inherit; text-decoration: underline; }
+.st-rule-link:hover { color: var(--acc); }
+@media (max-width: 700px) {
+  .st-rule-add { flex-direction: column; align-items: stretch; }
+  .st-rule-add .st-own-input, .st-rule-add .pill-picker { flex: none; width: 100%; }
+  .st-rule-add .st-own-input, .st-rules .st-search { font-size: 16px; max-width: none; }
+  .st-rule-row { grid-template-columns: minmax(0, 1fr); padding: 12px 0; }
+  .st-rule-row .st-own-actions { margin-left: 0; justify-content: flex-start; }
+}
 
 .st-back { margin-bottom: 12px; }
 .st-d-head h2 { font-family: var(--font-display); font-size: 18px; margin: 0 0 4px; overflow-wrap: anywhere; }
