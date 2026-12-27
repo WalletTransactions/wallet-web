@@ -2396,6 +2396,25 @@
   // порядке был бы риск идентичности БЕЗ данных, которой они принадлежат,
   // и уже ничей чужой мусор в wallet-api. См. openapi.yaml обоих сервисов,
   // "Удалить аккаунт".
+  //
+  // Между ними — данные ИИ (DELETE /api/ai/account, wallet-ai): тексты
+  // выписок, правила, форматы. Не первыми: wallet-api может отказать (409,
+  // кошелёк общий), и аккаунт остался бы без них. wallet-ai необязателен:
+  // если он не отвечает, решает пользователь — подождать или удалить без него.
+  function deleteAiData() {
+    return apiFetch('/api/ai/account', { method: 'DELETE', credentials: 'include' })
+      .then(function (res) {
+        if (res.status === 401) { renderLogin(); return false; }
+        if (res.ok || res.status === 403 || res.status === 404) return true; // ИИ не подключён — стирать нечего
+        throw new Error('HTTP ' + res.status);
+      })
+      .catch(function () {
+        return window.confirm(
+          'Кошельки и операции удалены, но сервис ИИ сейчас не отвечает: тексты загруженных выписок и правила ' +
+          'разбора в нём останутся. Удалить учётную запись всё равно? «Отмена» — повторить удаление позже.');
+      });
+  }
+
   function wireDeleteAccount() {
     var btn = document.getElementById('delete-account-btn');
     if (!btn) return;
@@ -2411,7 +2430,12 @@
       apiJson('/api/account', { method: 'DELETE', credentials: 'include' })
         .then(function (data) {
           if (!data) return null; // 401 — apiJson уже показал renderLogin()
-          // Второй шаг — только после успеха первого (см. комментарий выше).
+          return deleteAiData();
+        })
+        .then(function (go) {
+          if (!go) { btn.disabled = false; return null; }
+          // Учётная запись — последней (см. комментарий выше): без неё
+          // повторить предыдущие шаги уже нечем.
           return apiJson('/auth/me', { method: 'DELETE', credentials: 'include' }).then(function (authData) {
             if (!authData) return; // 401 — сессия и так уже не пережила бы этот момент
             viewAsUser = null; // тот же приём, что logout-btn — не переживает выход
