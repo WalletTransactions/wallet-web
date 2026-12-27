@@ -1,0 +1,7 @@
+# Образ nginx закреплён по digest (wallet-infra#150): новую версию предлагает
+# PR от Dependabot, выкат — обычным путём через test.
+version: 2
+updates:
+  - package-ecosystem: docker
+    directory: /
+    schedule: {interval: weekly}
